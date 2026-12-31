@@ -201,3 +201,16 @@ After recording, inspect the final transcript (or run the optional second pass).
 In meeting detail, review glossary term annotations. A small contextual rule set suggests common speech errors (e.g. a fictional demo might render BOS as "boss"). You can also enter a unique exact spoken excerpt and select an existing glossary entity. Accept/reject annotations separately from technical-claim review. Accepted terms enhance normal search as labelled term annotations, not verified technical claims or rewritten source. A correction can be wrong; review the original audio if retained. Individual remote speakers are not identified; only system audio versus microphone is distinguished. Capture consent is self-attested, not a substitute for workplace approval.
 
 JSON export is now schema 4, adding recording metadata and term annotations; it remains sensitive because it contains raw transcripts, including saved earlier ASR passes.
+
+
+## One-command Mac acceptance test
+
+After pulling the repository and optionally installing the English TinyASR model, run:
+
+```sh
+npm run test:mac
+```
+
+This runs the full regression suite, checks BlackHole installation via macOS system audio metadata, checks the local English ASR files, and (when Chrome or Edge is installed) opens a **temporary headless browser profile** with a fake microphone. It checks the recorder UI and discard controls, then uses a macOS-generated synthetic English speech fixture to exercise actual TinyASR WASM streaming and second-pass inference and import into a temporary SQLite database. No actual microphone or meeting audio is recorded; the real WorkBrain database is not opened. It does not install software or models, use Ollama, or send actual work content anywhere. An approved Chrome-compatible browser path can be supplied with `WORKBRAIN_TEST_CHROME`.
+
+A local PASS/FAIL/SKIP JSON report is written to `data/test-reports/`; inspect before sharing. A FAIL exits nonzero; SKIP means the check was not performed (not a pass). Hardware routing still needs one brief manual check: open the recorder, confirm recording authorization, choose BlackHole and microphone, run the five-second input test, and verify both levels with known speech. The test is not an ASR accuracy benchmark or a complete macOS compatibility certification.

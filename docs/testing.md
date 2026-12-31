@@ -7,7 +7,7 @@ npm test
 npm start
 ```
 
-Open http://127.0.0.1:8787. The 45 automated tests exercise the engine, local HTTP/SQLite persistence, MCP subprocess, consent, review, retrieval, model adapter contracts and UI rendering with a simulated DOM. They do not certify real browser, live editor, or real Ollama model compatibility.
+Open http://127.0.0.1:8787. The 46 automated tests exercise the engine, local HTTP/SQLite persistence, MCP subprocess, consent, review, retrieval, model adapter contracts and UI rendering with a simulated DOM. They do not certify real browser, live editor, or real Ollama model compatibility.
 
 ## Default local mode
 
@@ -27,6 +27,10 @@ Open http://127.0.0.1:8787. The 45 automated tests exercise the engine, local HT
 
 Live GitHub/Jira/Teams synchronization and external notifications are not implemented. Do not use real work content without organizational approval. The database and exports are not encrypted by WorkBrain.
 
+
+## One-command Mac acceptance
+
+Run `npm run test:mac` on an approved Mac with Chrome or Edge installed. Optional TinyASR checks require English assets installed via README. The runner uses a temporary database and browser profile, fake microphone, and synthetic macOS speech; results are reported as PASS, FAIL or SKIP in the terminal and `data/test-reports/`. A skipped test is not certified. Physical audio routing remains a short interactive test below.
 
 ## Recorder and TinyASR — Mac acceptance
 

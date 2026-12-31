@@ -5,5 +5,5 @@
   "type":"module",
   "description":"Local-first work context and meeting knowledge assistant",
   "engines":{"node":">=22.13.0"},
-  "scripts":{"start":"node server.mjs","mcp":"node mcp.mjs","test":"node --test tests/*.test.mjs"}
+  "scripts":{"start":"node server.mjs","mcp":"node mcp.mjs","test":"node --test tests/*.test.mjs","test:mac":"node scripts/mac-check.mjs"}
 }
