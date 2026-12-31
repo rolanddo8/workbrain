@@ -127,11 +127,19 @@ function meetingFacts(meeting) {
     for (const value of Array.isArray(p[kind]) ? p[kind] : []) append(kind === 'decisions' ? 'decision' : kind === 'actions' ? 'action' : 'knowledge', value);
   }
   // Fallback for facts not extracted by heuristics. Group sentences by 2 to preserve nearby context.
-  const segments = segmentsOf(meeting.transcript || p.transcript || meeting.rawTranscript);
-  for (let i = 0; i < segments.length; i += 2) append('transcript', segments.slice(i,i+2).join(' '));
+  const raw=String(meeting.transcript || p.transcript || meeting.rawTranscript || '');
+  // Exact bounded spans, with a small overlap to keep evidence near chunk boundaries.
+  for(let start=0;start<raw.length;){
+    let end=Math.min(start+1400,raw.length);
+    if(end<raw.length){const boundary=raw.lastIndexOf('\n',end-1);if(boundary>start+500)end=boundary+1;}
+    const sourceQuote=raw.slice(start,end);
+    append('transcript',{text:sourceQuote,sourceQuote,evidence:{start,end,meetingId:id}});
+    if(end===raw.length)break;
+    start=end-100;
+  }
   return out;
 }
-export function searchContext({query = '', meetings = [], entities = seedEntities, verifiedOnly=false, asOf=null} = {}) {
+export function rankCandidates({query = '', meetings = [], entities = seedEntities, verifiedOnly=false, asOf=null, includeUnmatched=false} = {}) {
   const q = NORMALIZE(query);
   if (!q) return [];
   const linked = matchingEntities(q, entities);
@@ -144,12 +152,12 @@ export function searchContext({query = '', meetings = [], entities = seedEntitie
     return r.reviewState!=='rejected'&&(r.reviewState!=='verified'||active.has(r.claimId));
   });
   for (const e of verifiedOnly?[]:entities) {
-    if (matchingEntities(q, [e]).length || (queryTokens.length && queryTokens.some(t => tokens(`${e.name} ${e.description || ''}`).includes(t)))) {
+    if (includeUnmatched || matchingEntities(q, [e]).length || (queryTokens.length && queryTokens.some(t => tokens(`${e.name} ${e.description || ''}`).includes(t)))) {
       candidates.push({title: e.name, text: `${e.name}${e.description ? ': '+e.description : ''}${e.aliases?.length ? ' (Aliases: ' + e.aliases.join(', ') + ')' : ''}`, meetingId:null, kind:'entity', date:null, status:e.status || null, sourceQuote:null, indexText: [e.name, e.description, ...(e.aliases || [])].filter(Boolean).join(' ')});
     }
   }
   const kindBonus = {decision: 1.6, knowledge: 1.2, action: 1, summary: .8, transcript: .1, entity: .5};
-  const ranks = candidates.map(r => {
+  const ranks = candidates.map((r,index) => {
     const wordset = new Set(tokens(r.indexText));
     const titleWords = new Set(tokens(r.title));
     const lexical = queryTokens.reduce((acc,t) => acc + (wordset.has(t) ? 2 + Math.min(t.length,10) / 10 : titleWords.has(t) ? .4 : 0), 0);
@@ -158,8 +166,11 @@ export function searchContext({query = '', meetings = [], entities = seedEntitie
     const correctionPenalty = /^Possible transcription correction:/i.test(r.text) ? 1.5 : 0;
     const score = Math.max(0,lexical + entityScore + exact - correctionPenalty);
     const structuredEvidence = queryTokens.some(t => wordset.has(t)) || entityScore > 1;
-    return { title:r.title, text:r.text, meetingId:r.meetingId, kind:r.kind, status:r.status, claimId:r.claimId||null, reviewState:r.reviewState||null, evidence:r.evidence||null, effectiveFrom:r.effectiveFrom||null,effectiveTo:r.effectiveTo||null, sourceQuote:r.sourceQuote, date:r.date, titleOnly:!structuredEvidence, score:score ? Math.round((score + (structuredEvidence ? kindBonus[r.kind] || 0 : 0) + (r.reviewState==='verified'?2:0))*100)/100 : 0 };
-  }).filter(r => r.score > 0).sort((a,b) => b.score-a.score || a.text.length-b.text.length);
+    return { title:r.title, text:r.text, meetingId:r.meetingId, kind:r.kind, status:r.status, claimId:r.claimId||null, reviewState:r.reviewState||null, evidence:r.evidence||null, effectiveFrom:r.effectiveFrom||null,effectiveTo:r.effectiveTo||null, sourceQuote:r.sourceQuote, date:r.date, candidateText:r.indexText.slice(0,4000), candidateIndex:index, titleOnly:!structuredEvidence, score:score ? Math.round((score + (structuredEvidence ? kindBonus[r.kind] || 0 : 0) + (r.reviewState==='verified'?2:0))*100)/100 : 0 };
+  }).filter(r => includeUnmatched||r.score > 0).sort((a,b) => b.score-a.score || (b.date||'').localeCompare(a.date||'') || a.text.length-b.text.length);
+  return ranks;
+}
+export function selectRanked(ranks, limit=12) {
   const selected = [];
   const titleOnlyCount = new Map();
   for (const r of ranks) {
@@ -182,9 +193,16 @@ export function searchContext({query = '', meetings = [], entities = seedEntitie
       if (count >= 1) continue;
       titleOnlyCount.set(r.meetingId,count+1);
     }
-    const {titleOnly,...result} = r;
+    const {titleOnly,candidateText,candidateIndex,...result} = r;
     selected.push(result);
-    if (selected.length >= 12) break;
+    if (selected.length >= limit) break;
   }
   return selected;
+}
+
+export function searchContext(options={}) { return selectRanked(rankCandidates(options)); }
+
+export function semanticQuery(query,entities=seedEntities) {
+  const related=matchingEntities(query,entities).map(e=>e.name).filter(Boolean);
+  return [query,...related].join(' ').slice(0,4000);
 }

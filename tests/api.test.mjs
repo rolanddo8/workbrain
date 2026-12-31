@@ -13,7 +13,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 async function startServer(dataDir) {
   const child = spawn(process.execPath, ['server.mjs'], {
     cwd: root,
-    env: { ...process.env, PORT: '0', DATA_DIR: dataDir, OLLAMA_MODEL: '' },
+    env: { ...process.env, PORT: '0', DATA_DIR: dataDir, OLLAMA_MODEL: '', OLLAMA_EMBED_MODEL: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -59,6 +59,7 @@ test('local API imports and persists meetings, updates glossary, answers from ev
     const mode = await server.request('/api/status');
     assert.equal(mode.status, 200);
     assert.equal(mode.data.mode, 'heuristic');
+    assert.equal(mode.data.retrievalMode,'lexical');
 
     // Entity is added after meeting import, then the original is reprocessed.
     const raw = '  Alex: QZX handles fictional retry requests.\nMorgan: We agreed to document retry behavior.\nMorgan: I will write a test tomorrow.\n';
@@ -87,6 +88,7 @@ test('local API imports and persists meetings, updates glossary, answers from ev
     const answer = await server.request('/api/ask', 'POST', { query: 'QZX retry behavior' });
     assert.equal(answer.status, 200);
     assert.equal(answer.data.mode, 'retrieval');
+    assert.equal(answer.data.retrieval.mode,'lexical');
     assert.ok(answer.data.answer);
     assert.ok(answer.data.sources.some(s => s.meetingId === meetingId && /retry/i.test(s.text)));
 

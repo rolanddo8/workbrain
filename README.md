@@ -83,6 +83,18 @@ The application contacts only the loopback Ollama endpoint at `127.0.0.1:11434`.
 
 Model downloads require a separate network connection and available disk/compute resources. Make sure both your organization and the specific local model deployment are approved for sensitive workplace content. Generated answers can still be inaccurate even when based on sources.
 
+## Hybrid retrieval (v0.3)
+
+Keyword and glossary matching remain available with no model installed. For additional semantic similarity, opt in to an **already installed, company-approved, local-only** Ollama embedding model. Disable Ollama cloud features (for example, configure `OLLAMA_NO_CLOUD=1` for the Ollama service and restart it), and check that the selected model is local before importing sensitive material. WorkBrain never downloads a model.
+
+```sh
+OLLAMA_EMBED_MODEL="your-installed-embedding-model" npm start
+```
+
+Embedding retrieval is independent of `OLLAMA_MODEL` (the optional chat model). Exact terms retain their ranking weight; semantically similar candidate excerpts can also be returned. The Ask page reports which mode actually ran. Use **Keyword only** to skip embedding requests. Verified-only and as-of filters apply before either ranking method.
+
+The local embedding endpoint receives only the query and bounded candidate excerpts; no external URL is configurable. Search considers up to 192 candidate excerpts per request, prioritizing lexical matches, then recent evidence, and reports limited coverage when more candidates exist. Document vectors are cached only in memory, cleared on mutations/restart, and never exported. An unavailable or invalid model falls back to keyword search. The similarity threshold is an initial heuristic, not a validated accuracy metric; relevance varies by model. The automated tests use synthetic embedding vectors, not a downloaded production model.
+
 ## Data safety
 
 Use synthetic or explicitly authorized information. Confirm your employer's rules for recording and storing conversation transcripts, confidential code and internal system information. Do not paste secrets, access tokens, personal customer information or security-sensitive material. A local database is not automatically encrypted or access-controlled; restrict access to the host and storage directory. This single-user MVP is intended for loopback use, not exposure to a shared network or the internet.

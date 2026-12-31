@@ -4,7 +4,7 @@
 |---|---|---|
 | MVP v0.1 — local transcript, glossary, retrieval | Complete | 8 automated tests |
 | Phase 1 v0.2 — review and temporal evidence | Implemented | 10 automated tests; exact evidence, review optimistic concurrency, restart, reprocess, temporal filtering |
-| Phase 2 — hybrid semantic retrieval | Pending | Local embeddings, lexical/semantic fusion, fixtures |
+| Phase 2 v0.3 — hybrid semantic retrieval | Implemented | 15 automated tests; fixture-based semantic retrieval, filtering, bounded cache, fallback and Ollama request contract; real model evaluation pending |
 | Phase 3 — structured local LLM | Pending | Schema/grounding checks and fallback |
 | Phase 4 — developer workflow | Pending | Read-only context interface, references, access/audit |
 | Phase 5 — meeting workflow | Pending | Consent, file import, timestamps, action tracking |

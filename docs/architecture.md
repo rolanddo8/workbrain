@@ -91,10 +91,18 @@ Each derived claim includes a stable ID tied to the meeting, classification, tex
 
 Effective end dates are exclusive. Supersession is explicit, does not infer a relationship from conflicting wording, and applies while the superseding claim is active. Duplicate/conflict links are human-entered metadata, not automatic merging or resolution. The UI edits one relationship per claim; the API supports multiple. Review events are local user actions, not a cryptographically tamper-proof audit trail. The as-of filter applies to meeting/effective dates using current review metadata, not historical review state as known on that date.
 
+## Hybrid retrieval (v0.3)
+
+`rankCandidates` applies temporal/review filtering before lexical scores and glossary aliases. The optional `HybridRetriever` ranks at most 192 prefiltered candidates with lexical score + 8 × cosine similarity (threshold 0.65). It retains the existing deduplication step, limits returned sources to eight, and records semantic and lexical scores. It preserves exact raw excerpt spans (UTF-16 offsets). Raw transcript/summary results remain unreviewed.
+
+The Ollama adapter is fixed to `http://127.0.0.1:11434/api/embed` with redirects disabled. `OLLAMA_EMBED_MODEL` is opt-in and must name an installed local model; disable any Ollama cloud routing independently. A bounded 512-vector in-memory cache keyed by hash of model and excerpt is cleared on workspace mutations. No embedding data is persisted or exported. Requests are bounded by 15 seconds, 24 excerpts per batch, 4,000 characters per input and vector dimension validation. Failure falls back to lexical retrieval. If the workspace mutates during embedding retrieval, the server reruns lexical search against the updated state.
+
+`POST /api/ask` additionally accepts `lexicalOnly` (boolean). The response includes `retrieval: {mode, reason?, model?, indexed?, eligible?, partial?, threshold?}`; the `mode` field at the top level continues to indicate answer generation, not retrieval. `GET /api/status` reports `retrievalMode` and `embeddingModel` configuration. A configured model is not necessarily available. Unit tests use an injectable deterministic embedding adapter; evaluate a real installed model separately.
+
 ## Future phases
 
 1. **Review and temporal knowledge (implemented in v0.2):** persisted human review, exact evidence spans, version history, effective dates and explicit duplicate/conflict/supersession links. Automatic conflict inference is intentionally not enabled.
-2. **Semantic retrieval:** embeddings only via a suitable company-approved local or hosted provider; combine exact aliases, keywords, semantic similarity and current-status filtering. Evaluate using synthetic and authorized sources.
+2. **Semantic retrieval (implemented in v0.3):** optional local Ollama embeddings, lexical/alias fusion and strict review filters. Synthetic fixture tests validate integration; real local model evaluation is still required before workplace use.
 3. **Improve optional local LLM pipeline:** structured schema-validated output, stronger citation validation, prompt-injection defenses, model evaluation, token and retention controls. Keep raw transcripts separate.
 4. **Developer workflow:** read-only knowledge API/MCP, Git and Jira references through authorized connectors, access controls and audits. No automatic code changes from unreviewed knowledge.
 5. **Meeting workflow:** consent-based import or approved transcription, speaker/time provenance, action tracking and notifications.
