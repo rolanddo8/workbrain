@@ -10,10 +10,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
-async function startServer(dataDir) {
-  const child = spawn(process.execPath, ['server.mjs'], {
+async function startServer(dataDir, options={}) {
+  const child = spawn(process.execPath, [...(options.mockChat?['--import','./tests/fixtures/mock-ollama.mjs']:[]),'server.mjs'], {
     cwd: root,
-    env: { ...process.env, PORT: '0', DATA_DIR: dataDir, OLLAMA_MODEL: '', OLLAMA_EMBED_MODEL: '' },
+    env: { ...process.env, PORT: '0', DATA_DIR: dataDir, OLLAMA_MODEL: '', OLLAMA_EMBED_MODEL: '', OLLAMA_STORE_SUMMARY: '1', ...options.env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -173,5 +173,35 @@ test('review history survives reprocessing and restart; verified-only search res
     assert.equal(reject.data.knowledge[0].review.history.length,2);
     assert.deepEqual((await query('2026-03-01')).data.sources.map(x=>x.claimId),[a.id]);
     assert.equal((await query('bad')).status,400);
+  }finally{if(server)await server.stop();await rm(dir,{recursive:true,force:true})}
+});
+
+test('local model pipeline stores exact summary evidence, falls back on invalid citations, and supports retention controls', {timeout:20000}, async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'workbrain-model-'));
+  let server;
+  try{
+    server=await startServer(dir,{mockChat:true,env:{OLLAMA_MODEL:'fixture'}});
+    const input={title:'Queue fixture',date:'2026-01-01',transcript:'Alex: Example Queue stores requests during temporary failures.'};
+    const m=await server.request('/api/meetings','POST',input);
+    assert.equal(m.status,201);assert.equal(m.data.processingMode,'local-model+heuristics');
+    const point=m.data.generatedSummary.points[0];
+    assert.equal(input.transcript.slice(point.start,point.end),point.quote);
+    assert.notEqual(m.data.summary,point.text,'Generated summary must not replace deterministic index');
+    const bad=await server.request('/api/meetings','POST',{...input,title:'Invalid summary'});
+    assert.equal(bad.data.processingMode,'heuristic');assert.equal(bad.data.generatedSummary,null);
+    const answer=await server.request('/api/ask','POST',{query:'Queue'});
+    assert.equal(answer.data.mode,'local-model');assert.ok(answer.data.sections.length);
+    const citation=answer.data.sections[0].citations[0];
+    assert.ok(answer.data.sources[citation.source-1].sourceQuote.includes(citation.quote));
+    const invalid=await server.request('/api/ask','POST',{query:'Queue invalid'});
+    assert.equal(invalid.data.mode,'retrieval');
+    assert.equal(invalid.data.generation.reason,'model-unavailable-or-invalid');
+    const skipped=await server.request('/api/ask','POST',{query:'Queue',generate:false});
+    assert.equal(skipped.data.generation.reason,'requested');
+    await server.stop();server=await startServer(dir,{mockChat:true,env:{OLLAMA_MODEL:'fixture',OLLAMA_STORE_SUMMARY:'0'}});
+    const updated=await server.request('/api/meetings/'+m.data.id+'/reprocess','POST',{});
+    assert.equal(updated.data.generatedSummary,null);
+    assert.equal(updated.data.transcript,input.transcript);
+    assert.equal(updated.data.summaryGeneration.reason,'disabled');
   }finally{if(server)await server.stop();await rm(dir,{recursive:true,force:true})}
 });

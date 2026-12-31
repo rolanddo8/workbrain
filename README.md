@@ -95,6 +95,14 @@ Embedding retrieval is independent of `OLLAMA_MODEL` (the optional chat model). 
 
 The local embedding endpoint receives only the query and bounded candidate excerpts; no external URL is configurable. Search considers up to 192 candidate excerpts per request, prioritizing lexical matches, then recent evidence, and reports limited coverage when more candidates exist. Document vectors are cached only in memory, cleared on mutations/restart, and never exported. An unavailable or invalid model falls back to keyword search. The similarity threshold is an initial heuristic, not a validated accuracy metric; relevance varies by model. The automated tests use synthetic embedding vectors, not a downloaded production model.
 
+## Structured local AI (v0.4)
+
+Set `OLLAMA_MODEL` to an already installed, approved local chat model. A model summary is separate from the deterministic summary; each generated point contains an exact source quotation and offsets. **AI summaries remain unverified.** Ask answers are classified as recorded evidence, inference, suggestion, or open question. Evidence and inference require a source number and a matching exact quote, and the interface shows the checked citations. This validates quotation presence and output shape, not factual entailment or the absence of prompt injection. The app does not execute model output.
+
+Select **No AI generation** in Ask to retrieve evidence without invoking the chat model. Keyword-only additionally avoids embedding calls. Invalid, unavailable, or unsupported model responses use the deterministic fallback. Set `OLLAMA_STORE_SUMMARY=0` to disable generation and storage of new AI summaries; reprocess existing meetings to remove previously stored AI summaries. Answers are not persisted by WorkBrain. Older free-form summaries are kept separately as unverified legacy material until reprocessed; they are not used as citation evidence.
+
+Ollama's own logs, model configuration and retention are outside WorkBrain's control. Disable its cloud features, use a trusted local model, and test with synthetic sources before any authorized workplace use.
+
 ## Data safety
 
 Use synthetic or explicitly authorized information. Confirm your employer's rules for recording and storing conversation transcripts, confidential code and internal system information. Do not paste secrets, access tokens, personal customer information or security-sensitive material. A local database is not automatically encrypted or access-controlled; restrict access to the host and storage directory. This single-user MVP is intended for loopback use, not exposure to a shared network or the internet.

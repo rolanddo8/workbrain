@@ -99,11 +99,19 @@ The Ollama adapter is fixed to `http://127.0.0.1:11434/api/embed` with redirects
 
 `POST /api/ask` additionally accepts `lexicalOnly` (boolean). The response includes `retrieval: {mode, reason?, model?, indexed?, eligible?, partial?, threshold?}`; the `mode` field at the top level continues to indicate answer generation, not retrieval. `GET /api/status` reports `retrievalMode` and `embeddingModel` configuration. A configured model is not necessarily available. Unit tests use an injectable deterministic embedding adapter; evaluate a real installed model separately.
 
+## Structured local AI (v0.4)
+
+`llm.mjs` owns the local chat adapter, JSON schemas and independent runtime validation. The endpoint is fixed to loopback, rejects redirects and obvious cloud model names, and has no tools. Generation uses an 8,192-token requested context and 1,024-token output budget, 60-second timeout, up to 12,000 transcript characters plus bounded glossary for summaries, and up to eight 1,200-character exact evidence excerpts plus the query for answers. Character limits do not guarantee token counts for every tokenizer.
+
+The optional `generatedSummary.points` array stores `{text,quote,start,end}` separately from the deterministic summary, with a truncation indicator. Quotes must be unique exact substrings of the supplied transcript. Legacy unvalidated model summaries are migrated away from the deterministic index. Answers use `sections: [{kind,text,citations:[{source,quote}]}]` and a formatted backwards-compatible `answer`. Evidence and inference require citations with valid source IDs and exact substrings of the evidence actually sent. Summary-only results cannot support citations. No claim is automatically human-verified or implemented based on generated text. Quotation validation is not semantic entailment checking; prompt-injection defenses are not a security guarantee.
+
+`POST /api/ask` accepts optional `generate` (default true when a local model is configured), returning `generation: {mode,model?,reason?}`. Invalid model JSON/citations, missing evidence, unavailable model, or workspace mutation during generation trigger retrieval fallback. `OLLAMA_STORE_SUMMARY=0` prevents future model summaries and removes existing generated summaries on reprocess. The local database stores summaries, not Ask answers; old backups/exports and external Ollama logs are outside its deletion scope.
+
 ## Future phases
 
 1. **Review and temporal knowledge (implemented in v0.2):** persisted human review, exact evidence spans, version history, effective dates and explicit duplicate/conflict/supersession links. Automatic conflict inference is intentionally not enabled.
 2. **Semantic retrieval (implemented in v0.3):** optional local Ollama embeddings, lexical/alias fusion and strict review filters. Synthetic fixture tests validate integration; real local model evaluation is still required before workplace use.
-3. **Improve optional local LLM pipeline:** structured schema-validated output, stronger citation validation, prompt-injection defenses, model evaluation, token and retention controls. Keep raw transcripts separate.
+3. **Optional local LLM pipeline (implemented in v0.4):** structured schema checks, exact quote validation, data-role isolation, bounded context, fallback, retention control. Tests use a synthetic model adapter; real-model performance and injection resistance require separate evaluation.
 4. **Developer workflow:** read-only knowledge API/MCP, Git and Jira references through authorized connectors, access controls and audits. No automatic code changes from unreviewed knowledge.
 5. **Meeting workflow:** consent-based import or approved transcription, speaker/time provenance, action tracking and notifications.
 
