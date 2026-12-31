@@ -1,0 +1,97 @@
+# Architecture
+
+## Scope
+
+This single-user MVP is intentionally simple: a local browser UI plus a Node.js HTTP server using built-in SQLite. The engine is deterministic and can extract candidate knowledge without an API key, network, vector store, or cloud transcription service.
+
+```mermaid
+flowchart LR
+  A[Paste transcript] --> B[Node HTTP API]
+  G[Entity glossary] --> E[Local extraction engine]
+  B --> E
+  B --> D[(Local SQLite)]
+  E --> D
+  Q[User question] --> R[Context retrieval]
+  D --> R
+  G --> R
+  R --> S[Evidence-backed context]
+```
+
+The database is the source of truth for saved meetings and entities. Derived data can be regenerated from raw source when glossary information changes. The default mode does not contact an AI service. An optional separately installed local Ollama model can generate summaries and answers through an explicitly configured loopback URL.
+
+## Knowledge model
+
+| Object | Meaning | Authority |
+|---|---|---|
+| Entity | Canonical name, type, aliases, and descriptive context | User-maintained glossary |
+| Meeting | Title, date, original transcript, extracted summary and content | Transcript is primary source |
+| Mention | Link to recognized glossary entity | Algorithmic alias match |
+| Knowledge | Candidate fact or notable statement derived from transcript | Unverified extraction |
+| Decision | Candidate proposed or accepted choice | Check status and source, never assume implemented |
+| Action | Candidate next step, often with an owner if stated | Check source and actual commitment |
+| Unknown term | Potential acronym not in glossary | Requires user review |
+| Ask result | Relevant retrieved context and supporting text | Derived, not a guaranteed true statement |
+
+A future normalized model can separate temporal facts, claims, citations, and typed entity relationships. The key source relationship should remain:
+
+```
+Meeting -> raw transcript -> source extract -> derived claim
+                          -> entity mention -> user-maintained glossary
+```
+
+## Processing
+
+1. Preserve the original supplied meeting text.
+2. Match known names and aliases. The glossary should expand through human verification rather than inferred expansions.
+3. Extract candidate summary, knowledge, decisions, actions and unfamiliar terms using deterministic heuristics.
+4. Associate retrieval results with the meeting and available source evidence.
+5. Store extracted information and transcript together. Reprocessing updates derived fields, not the primary evidence.
+
+A match can be ambiguous: "boss" could be a person in one conversation and a transcription error for BOS in another. Human review remains necessary. A candidate action can be speculative or conditional. There is no guarantee that all facts are extracted or that extracted results are correct.
+
+## API
+
+JSON request body for POST/PUT. API operations are local and intended for a single user.
+
+| Method | Path | Contract |
+|---|---|---|
+| GET | `/api/state` | `{ meetings, entities }` |
+| POST | `/api/meetings` | Accepts `{ title, date, transcript }`; returns created meeting |
+| DELETE | `/api/meetings/:id` | Removes meeting and derived meeting context |
+| POST | `/api/meetings/:id/reprocess` | Regenerates candidate knowledge using current glossary |
+| POST | `/api/entities` | Accepts `{ name, type, aliases, description }`; returns created entity |
+| PUT | `/api/entities/:id` | Updates an entity |
+| DELETE | `/api/entities/:id` | Removes glossary entity |
+| POST | `/api/ask` | Accepts `{ query }`; returns `{ answer, sources, mode }` |
+| GET | `/api/export` | JSON export |
+| GET | `/api/status` | Model configuration, storage, and network mode |
+
+A meeting contains `id`, `title`, `date`, `transcript`, `summary`, `mentions`, `knowledge`, `decisions`, `actions`, and `unknowns`. API consumers should use IDs for identity, never position in a list.
+
+## Engine boundary
+
+```js
+import { seedEntities, processTranscript, searchContext } from "./engine.mjs";
+```
+
+- `seedEntities`: initial illustrative glossary.
+- `processTranscript({ title, date, transcript }, entities)`: derive candidate knowledge and recognized or unknown terms.
+- `searchContext({ query, meetings, entities })`: retrieve related evidence for answers.
+
+The local engine is a replaceable boundary for future semantic retrieval and approved LLM use. If `OLLAMA_MODEL` is configured, the HTTP server sends a bounded transcript (up to 20,000 characters) and glossary names to the local model for summarization; question answers use the retrieved source set, limited per extract. The original remains untruncated in storage. Failed or empty model responses fall back to deterministic mode. The model is not used to confirm extracted claims, and citations must be verified.
+
+## Future phases (not implemented)
+
+1. **Review and temporal knowledge:** persisted human approval, evidence spans, source lineage, versioned facts, status with effective dates, deduplication and conflicting claims.
+2. **Semantic retrieval:** embeddings only via a suitable company-approved local or hosted provider; combine exact aliases, keywords, semantic similarity and current-status filtering. Evaluate using synthetic and authorized sources.
+3. **Improve optional local LLM pipeline:** structured schema-validated output, stronger citation validation, prompt-injection defenses, model evaluation, token and retention controls. Keep raw transcripts separate.
+4. **Developer workflow:** read-only knowledge API/MCP, Git and Jira references through authorized connectors, access controls and audits. No automatic code changes from unreviewed knowledge.
+5. **Meeting workflow:** consent-based import or approved transcription, speaker/time provenance, action tracking and notifications.
+
+## Security and operations
+
+- Loopback-only local HTTP, one user, trusted device. No authentication or tenant isolation is promised by this MVP.
+- File/database persistence is not encryption. Backups must be protected too.
+- Treat transcripts as untrusted text; browser output must escape it. It must never become executable code or instructions to a future model.
+- Respect employer confidentiality, consent, and retention rules. Local storage does not override organisational policy.
+- For deployments beyond a personal workstation, first design authentication, authorization, transport encryption, access logging, storage encryption, backup and restore, and data deletion procedures.

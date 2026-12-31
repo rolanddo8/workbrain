@@ -1,0 +1,9 @@
+{
+  "name":"workbrain-local",
+  "version":"0.1.0",
+  "private":true,
+  "type":"module",
+  "description":"Local-first work context and meeting knowledge assistant",
+  "engines":{"node":">=22.13.0"},
+  "scripts":{"start":"node server.mjs","test":"node --test tests/*.test.mjs"}
+}

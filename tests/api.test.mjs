@@ -1,0 +1,141 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+
+async function startServer(dataDir) {
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: root,
+    env: { ...process.env, PORT: '0', DATA_DIR: dataDir, OLLAMA_MODEL: '' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  let base = null;
+  child.stdout.on('data', data => {
+    output += data.toString();
+    const match = output.match(/http:\/\/(?:localhost|127\.0\.0\.1):(\d+)/);
+    if (match) base = 'http://127.0.0.1:' + match[1];
+  });
+  child.stderr.on('data', data => { output += data.toString(); });
+  async function stop() {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      await once(child, 'exit');
+    }
+  }
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline && child.exitCode === null && !base) await delay(50);
+  if (!base) {
+    await stop();
+    throw new Error('Server startup failed: ' + output);
+  }
+  async function request(path, method = 'GET', payload, headers = {}) {
+    const result = await fetch(base + path, {
+      method,
+      headers: { ...(payload !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
+    });
+    return { status: result.status, data: await result.json(), headers: result.headers };
+  }
+  return { child, request, stop };
+}
+
+test('local API imports and persists meetings, updates glossary, answers from evidence, exports and deletes', { timeout: 20000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'workbrain-test-'));
+  let server;
+  try {
+    server = await startServer(dir);
+    const state = await server.request('/api/state');
+    assert.equal(state.status, 200);
+    assert.deepEqual(state.data.meetings, []);
+    assert.ok(Array.isArray(state.data.entities));
+    const mode = await server.request('/api/status');
+    assert.equal(mode.status, 200);
+    assert.equal(mode.data.mode, 'heuristic');
+
+    // Entity is added after meeting import, then the original is reprocessed.
+    const raw = '  Alex: QZX handles fictional retry requests.\nMorgan: We agreed to document retry behavior.\nMorgan: I will write a test tomorrow.\n';
+    const body = { title: 'Synthetic retry policy discussion', date: '2026-12-30', transcript: raw };
+    const meeting = await server.request('/api/meetings', 'POST', body);
+    assert.equal(meeting.status, 201);
+    assert.ok(meeting.data.id);
+    assert.equal(meeting.data.transcript, raw, 'Original transcript must preserve leading/trailing whitespace');
+    assert.ok(meeting.data.summary);
+    assert.ok(meeting.data.unknowns.includes('QZX'));
+    const meetingId = meeting.data.id;
+
+    const entity = await server.request('/api/entities', 'POST', {
+      name: 'Example Queue System', type: 'system', aliases: ['QZX'], description: 'Synthetic entity for QA',
+    });
+    assert.equal(entity.status, 201);
+    assert.ok(entity.data.id);
+
+    const reprocessed = await server.request('/api/meetings/' + meetingId + '/reprocess', 'POST');
+    assert.equal(reprocessed.status, 200);
+    assert.equal(reprocessed.data.id, meetingId);
+    assert.equal(reprocessed.data.transcript, raw);
+    assert.ok(reprocessed.data.mentions.includes(entity.data.id));
+    assert.ok(!reprocessed.data.unknowns.includes('QZX'));
+
+    const answer = await server.request('/api/ask', 'POST', { query: 'QZX retry behavior' });
+    assert.equal(answer.status, 200);
+    assert.equal(answer.data.mode, 'retrieval');
+    assert.ok(answer.data.answer);
+    assert.ok(answer.data.sources.some(s => s.meetingId === meetingId && /retry/i.test(s.text)));
+
+    const exported = await server.request('/api/export');
+    assert.equal(exported.status, 200);
+    assert.ok(exported.headers.get('Content-Disposition')?.includes('attachment'));
+    assert.ok(exported.data.meetings.some(m => m.id === meetingId));
+    assert.ok(exported.data.entities.some(e => e.id === entity.data.id));
+
+    await server.stop();
+    server = await startServer(dir);
+    const restarted = await server.request('/api/state');
+    assert.ok(restarted.data.meetings.some(m => m.id === meetingId && m.transcript === raw));
+    assert.ok(restarted.data.entities.some(e => e.id === entity.data.id));
+
+    const edited = await server.request('/api/entities/' + entity.data.id, 'PUT', {
+      name: 'Example Queue System', type: 'system', aliases: ['QZX', 'Example Queue'], description: 'Updated fictional entity',
+    });
+    assert.equal(edited.status, 200);
+    assert.ok(edited.data.aliases.includes('Example Queue'));
+    assert.equal((await server.request('/api/meetings/' + meetingId, 'DELETE')).status, 200);
+    assert.equal((await server.request('/api/entities/' + entity.data.id, 'DELETE')).status, 200);
+    const after = await server.request('/api/state');
+    assert.ok(!after.data.meetings.some(m => m.id === meetingId));
+    assert.ok(!after.data.entities.some(e => e.id === entity.data.id));
+  } finally {
+    if (server) await server.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('local API validates input and blocks cross-origin mutation', { timeout: 10000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'workbrain-test-'));
+  let server;
+  try {
+    server = await startServer(dir);
+    const invalid = await server.request('/api/meetings', 'POST', { title: '', date: 'bad', transcript: 'test' });
+    assert.equal(invalid.status, 400);
+    const invalidDate = await server.request('/api/meetings', 'POST', { title: 'Test', date: '2026-02-31', transcript: 'test' });
+    assert.equal(invalidDate.status, 400);
+    const forbidden = await server.request('/api/entities', 'POST', { name: 'Unwanted', type: 'system' }, { Origin: 'https://untrusted.example' });
+    assert.equal(forbidden.status, 403);
+    const empty = await server.request('/api/ask', 'POST', { query: '' });
+    assert.equal(empty.status, 400);
+    const state = await server.request('/api/state');
+    assert.equal(state.data.meetings.length, 0);
+    assert.ok(!state.data.entities.some(e => e.name === 'Unwanted'));
+  } finally {
+    if (server) await server.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
