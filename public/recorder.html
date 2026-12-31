@@ -12,10 +12,12 @@
 <label>Microphone<select id="mic-device"><option value="">Disabled</option></select></label>
 </div>
 <p class="hint">Choose BlackHole for system audio and a separate physical microphone if you want to capture your own voice. Configure a Multi-Output Device in Audio MIDI Setup to keep hearing the meeting. BlackHole captures all routed sound, not just meeting participants.</p>
-<div class="record-grid"><button id="test" class="secondary">Test selected inputs</button><button id="start" class="primary">Start recording</button><button id="stop" class="secondary" disabled>Stop</button><button id="discard" class="secondary" disabled>Discard audio</button></div>
+<div class="record-grid"><label>Transcription<select id="engine"><option value="tinyasr">TinyASR (local assets required)</option><option value="none">Record audio only</option></select></label><label>Language<select id="language"><option value="en">English</option><option value="vi">Vietnamese</option></select></label></div>
+<p class="hint">Install local TinyASR assets first (see repository README). One language per recording. No automatic download or cloud fallback.</p>
+<div class="record-grid"><button id="test"  class="secondary">Test selected inputs</button><button id="start" class="primary">Start recording</button><button id="stop" class="secondary" disabled>Stop</button><button id="discard" class="secondary" disabled>Discard audio</button></div>
 <div class="record-indicator"><strong id="timer">00:00:00</strong><span id="status" role="status" aria-live="polite">Idle</span></div>
 <div id="levels"></div><div id="downloads"></div>
 <p class="hint">Maximum 60 minutes per recording. Keep this tab open; closing or reloading it discards unsaved audio. No background recording.</p>
 </section>
-<section class="card record-card"><h2>Next steps</h2><p>Download WAV tracks if you need to keep them. For now, use a locally approved transcription tool and import the resulting transcript in WorkBrain.</p><a href="/#meetings">Open meetings</a></section>
+<section class="card record-card"><h2>Transcript</h2><p class="hint">Live text is provisional. System audio and microphone are source labels, not speaker identities. Run a second pass to refine the result.</p><div id="live-transcript"></div><pre id="transcript-preview"></pre><div class="record-grid"><button id="second-pass" class="secondary" disabled>Run second pass</button><button id="download-vtt" class="secondary" disabled>Download transcript (VTT)</button></div><p class="hint">Review the final transcript before importing. You can import the VTT into WorkBrain and review extracted knowledge.</p><a href="/#meetings">Open meetings</a></section>
 </main><script type="module" src="/recorder.js"></script></body></html>

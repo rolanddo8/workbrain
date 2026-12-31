@@ -171,4 +171,24 @@ Open **Record meeting** from the workspace. First confirm authorization, then al
 
 Recorder captures 16 kHz mono PCM separately for each selected device, using AudioWorklet without playback. Audio is held in browser memory for up to 60 minutes, can be downloaded as WAV or discarded, and is not uploaded or stored by the server. Closing/reloading the tab loses unsaved recording. The browser must support microphone permission and AudioWorklet on localhost. No device permission is requested before explicit consent. BlackHole can capture unrelated system audio; avoid notifications and other audio sources during authorized recording. Device permission and real Mac audio routing require user acceptance testing.
 
-This milestone does not yet integrate transcription. Use your approved local transcription tool and import the transcript into WorkBrain.
+For transcription, use the local TinyASR setup below or record audio only.
+
+
+## Local TinyASR speech recognition (v0.8)
+
+The recorder supports Telegram's [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) via the upstream [WebAssembly C API](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84). It runs in separate browser workers for the two audio sources, not a Telegram service. English and Vietnamese are selectable; each recording uses one language, not automatic code switching.
+
+On an approved Mac with Git, curl, Rust/Cargo/rustup and a compatible build toolchain installed, run the explicit setup script from the repository. It builds single-thread SIMD WASM from the pinned upstream commit and downloads the pinned official model pack and VAD file (no meeting data is sent). The assets are ignored by Git. Install the language you want; running again for the other language keeps both packs.
+
+```sh
+bash scripts/setup-tinyasr.sh en
+# optional Vietnamese pack
+bash scripts/setup-tinyasr.sh vi
+npm start
+```
+
+Alternatively manually place a compatible upstream `tinyasr.wasm`, `silero_vad.onnx.gz`, and `en-ru-uk.tzf.gz` or `vi.tzf.gz` in `data/models/tinyasr/` (or your custom DATA_DIR). Review upstream licensing and organization approval before installing. No runtime network or automatic model download takes place. The server serves only the four allowlisted asset filenames.
+
+In Record meeting, choose TinyASR and language. The app loads the local model before opening inputs; missing assets fail visibly. Start recording, see provisional live text, Stop to finalize, then optionally run the full-context second pass over the retained audio. Download a timestamped VTT and/or each WAV. Both tracks use approximate recording-relative timestamps and source labels, not individual speaker identification. Browser memory is bounded by the recording time and streaming backlog. Record audio only is available if the model cannot be installed. Live transcription errors retain audio and allow retry using the second pass.
+
+Actual model inference, the setup script's external downloads/build, and real macOS audio routing were not exercised in the Linux test environment. Automated tests verify the worker protocol with fixtures, local HTTP asset paths, timestamp conversion, and fallback controls. Test with synthetic speech before real use. No ASR accuracy or real-device performance is guaranteed.

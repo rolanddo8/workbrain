@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -283,5 +283,19 @@ test('consent-based caption import, tracking, and legacy consent gate survive lo
     assert.ok((await server.request('/api/ask','POST',{query:'queue'})).data.sources.some(x=>x.meetingId===legacy.id));
     const persisted=await server.request('/api/state');
     assert.equal(persisted.data.meetings[0].actions[0].tracking.dueDate,'2026-02-01');
+  }finally{if(server)await server.stop();await rm(dir,{recursive:true,force:true})}
+});
+
+test('recorder routes and local TinyASR asset allowlist are served without enabling remote access',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'workbrain-asr-'));let server;
+  try{
+    server=await startServer(dir);
+    const page=await fetch(server.base+'/recorder');assert.equal(page.status,200);assert.match(await page.text(),/id="consent"/);assert.match(page.headers.get('content-security-policy'),/wasm-unsafe-eval/);
+    const app=await fetch(server.base+'/');assert.doesNotMatch(app.headers.get('content-security-policy'),/wasm-unsafe-eval/);
+    const missing=await server.request('/asr-assets/tinyasr.wasm');assert.equal(missing.status,404);
+    const modelDir=join(dir,'models','tinyasr');await mkdir(modelDir,{recursive:true});await writeFile(join(modelDir,'tinyasr.wasm'),Buffer.from([0,97,115,109]));await writeFile(join(modelDir,'private.txt'),'private fixture');
+    const asset=await fetch(server.base+'/asr-assets/tinyasr.wasm');assert.equal(asset.status,200);assert.equal(asset.headers.get('content-type'),'application/wasm');assert.deepEqual([...new Uint8Array(await asset.arrayBuffer())],[0,97,115,109]);
+    assert.equal((await server.request('/asr-assets/private.txt')).status,404);
+    assert.equal((await server.request('/asr-assets/tinyasr.wasm','GET',undefined,{Origin:'https://untrusted.example'})).status,403);
   }finally{if(server)await server.stop();await rm(dir,{recursive:true,force:true})}
 });

@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, createReadStream } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -86,16 +86,23 @@ function fallbackAnswer(sources,query){
   const evidence=sources.slice(0,6).map((s,i)=>`[${i+1}] ${s.title}${s.date?' ('+s.date+')':''}${s.status?' ['+s.status+']':''} ${s.reviewState?'('+s.reviewState+')':'(unreviewed source)'}: ${s.text}`).join('\n\n');
   return `Relevant saved context for “${query}”:\n\n${evidence}\n\nUse these sources to verify the current decision and identify open questions. This local retrieval mode does not generate new AI reasoning. Enable an optional local model for grounded brainstorming and code suggestions.`;
 }
-const routes={'/':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/recorder':'recorder.html','/recorder.css':'recorder.css','/recorder.js':'recorder.js','/capture.js':'capture.js','/pcm-worklet.js':'pcm-worklet.js'};
-const mime={'index.html':'text/html; charset=utf-8','style.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8','recorder.html':'text/html; charset=utf-8','recorder.css':'text/css; charset=utf-8','recorder.js':'text/javascript; charset=utf-8','capture.js':'text/javascript; charset=utf-8','pcm-worklet.js':'text/javascript; charset=utf-8'};
+const routes={'/':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/recorder':'recorder.html','/recorder.css':'recorder.css','/recorder.js':'recorder.js','/capture.js':'capture.js','/pcm-worklet.js':'pcm-worklet.js','/asr.js':'asr.js','/asr-worker.js':'asr-worker.js'};
+const mime={'index.html':'text/html; charset=utf-8','style.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8','recorder.html':'text/html; charset=utf-8','recorder.css':'text/css; charset=utf-8','recorder.js':'text/javascript; charset=utf-8','capture.js':'text/javascript; charset=utf-8','pcm-worklet.js':'text/javascript; charset=utf-8','asr.js':'text/javascript; charset=utf-8','asr-worker.js':'text/javascript; charset=utf-8'};
 const server=http.createServer(async(req,res)=>{
   try {
     const u=new URL(req.url,'http://localhost'),p=u.pathname,method=req.method;
     const host=req.headers.host||'';
     if(!/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host))error(403,'Local requests only');
     if(req.headers.origin&&!['http://'+host,'https://'+host].includes(req.headers.origin))error(403,'Cross-origin requests are not allowed');
+    const asset=p.match(/^\/asr-assets\/(tinyasr\.wasm|silero_vad\.onnx\.gz|en-ru-uk\.tzf\.gz|vi\.tzf\.gz)$/);
+    if(method==='GET'&&asset){
+      const path=join(dataDir,'models','tinyasr',asset[1]);
+      let info;try{info=statSync(path)}catch{error(404,'Local TinyASR asset not installed')}
+      if(!info.isFile()||info.size>200_000_000)error(404,'Invalid local TinyASR asset');
+      res.writeHead(200,{'Content-Type':asset[1].endsWith('.wasm')?'application/wasm':'application/octet-stream','Content-Length':info.size,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});const stream=createReadStream(path);stream.on('error',()=>res.destroy());res.on('close',()=>stream.destroy());return stream.pipe(res);
+    }
     if(method==='GET'&&routes[p]){
-      res.writeHead(200,{'Content-Type':mime[routes[p]],'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",'X-Content-Type-Options':'nosniff','Cache-Control':'no-cache'});
+      res.writeHead(200,{'Content-Type':mime[routes[p]],'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"+(['/recorder','/asr-worker.js'].includes(p)?" 'wasm-unsafe-eval'":"")+"; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",'X-Content-Type-Options':'nosniff','Cache-Control':'no-cache'});
       return res.end(readFileSync(join(root,'public',routes[p])));
     }
     if(method==='GET'&&p==='/api/state')return json(res,200,allState());

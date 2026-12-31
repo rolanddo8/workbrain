@@ -151,4 +151,9 @@ Legacy imports without attestation remain visible locally, but are filtered out 
 
 ## Local recorder (v0.7)
 
-Separate /recorder page uses Web Audio and getUserMedia only after explicit consent. Input device IDs are selected in the browser, never sent to the server. The 16 kHz mono AudioWorklet emits 200 ms sample blocks; independent tracks contain aligned approximate recording-relative audio. WAV download uses 16-bit PCM; memory-only tracks are bounded to 60 minutes. Test mode discards samples. No live transcription yet. Real macOS browser/audio-device acceptance tests remain required.
+Separate /recorder page uses Web Audio and getUserMedia only after explicit consent. Input device IDs are selected in the browser, never sent to the server. The 16 kHz mono AudioWorklet emits 200 ms sample blocks; independent tracks contain aligned approximate recording-relative audio. WAV download uses 16-bit PCM; memory-only tracks are bounded to 60 minutes. Test mode discards samples. Live transcription is optional in v0.8. Real macOS browser/audio-device acceptance tests remain required.
+
+
+## TinyASR integration (v0.8)
+
+The app uses a fixed upstream single-thread WASM ABI (c2e03f26442ab2e4b9e14c3919a85eede2f86d84) and pinned model assets (444b8ff30da9237f4b0e9532bf483d158dde40cb), installed explicitly outside the code repository. `asr-worker.js` wraps the TinyASR session/file C functions and passes PCM samples entirely inside the local browser. Each input has an independent Worker and word buffer (commit, replace, partial events); no model code executes on the WorkBrain server. `asr.js` bounds pending calls, validates timestamps and joins final words into source-labelled VTT cues. A second-pass file decoder processes chunks of retained 16-bit samples with bounded message sizes. Live failure leaves audio available, and invalid results do not masquerade as a successful transcript. Only fixed local model asset paths are served; the recorder and worker allow WASM under their CSP. No cloud fallback or speaker identity inference.
