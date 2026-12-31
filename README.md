@@ -1,0 +1,96 @@
+# WorkBrain
+
+A local-first second brain for software engineering. WorkBrain turns meeting transcripts into searchable knowledge, using a personal glossary to resolve team and system acronyms. Original transcripts remain available beside the extracted information.
+
+## Quick start
+
+**Requirements:** Node.js 22.13 or newer (includes the built-in SQLite module). No API key or package installation is required.
+
+From this folder, run:
+
+```sh
+node server.mjs
+```
+
+Open **http://127.0.0.1:8787** in your browser. Stop the server with Ctrl+C. On Windows, you can also double-click `start-workbrain.cmd` to start the server and open your browser. Node.js 22.13+ must already be installed.
+
+To run on a different port:
+
+```sh
+# macOS / Linux
+PORT=8788 node server.mjs
+```
+
+```powershell
+# Windows PowerShell
+$env:PORT = "8788"
+node server.mjs
+```
+
+The application writes SQLite data locally (default: `data/workbrain.sqlite`). Use the `DATA_DIR` environment variable to choose a different storage directory. Back up that directory while the server is stopped, or use the in-app JSON export to retain a portable copy of knowledge and original transcripts.
+
+## Typical workflow
+
+1. Open **Glossary** and add the names, aliases and descriptions of the systems or teams you work with. Include common speech-to-text errors as aliases only when you are sure they refer to the same entity.
+2. Open **Meetings**, paste a transcript and give it a title and date. Save it to extract a summary and identify known entities, decisions and action items.
+3. Review every extracted claim against its original transcript. A proposal is not proof that a change was implemented. The entity glossary is editable.
+4. Open **Ask** and search with a keyword or question, for example "BOS idempotency". Review the referenced extracts before acting.
+5. Export a backup in Settings. Reprocess an existing meeting after improving the glossary if needed.
+
+### Synthetic transcript for trying the app
+
+The following is fabricated, and should not be treated as real workplace knowledge.
+
+```text
+Alex: We reviewed BOS and its retry behavior in the test environment.
+Morgan: We decided to document the retry policy before rollout.
+Alex: I will add a test for duplicate requests tomorrow.
+Morgan: The rollout date is still unknown.
+```
+
+Add **BOS — Booking Orchestration System** as an entity if it is not already present, then import the transcript. Ask for "BOS retry policy" and inspect the source.
+
+## What this version does (and does not do)
+
+- Local SQLite persistence, a glossary of entities and aliases, meeting ingestion, extracted knowledge and searchable source context.
+- Local, deterministic heuristic extraction and keyword retrieval are the default. They work offline, with no AI network calls.
+- No recording, speech-to-text, cloud generative chat, live Jira/Git/Teams integration, vector database, permission integration, automated approval of technical decisions or code changes in this MVP.
+- By default, natural-language answers are limited to retrieving and assembling local evidence. Extraction and relevance ranking can miss context or misinterpret language. Always verify the original transcript.
+- A correction to a glossary alias is not a correction to an original transcript. The raw transcript is source evidence.
+
+## Optional local AI with Ollama
+
+For generated meeting summaries and grounded answers or brainstorming, install and run Ollama separately and ensure your chosen model is installed locally. WorkBrain does not install or download models for you. Configure the model name exactly as it appears in your Ollama installation before starting WorkBrain:
+
+```sh
+# macOS / Linux
+OLLAMA_MODEL="your-installed-model" npm start
+```
+
+```powershell
+# Windows PowerShell
+$env:OLLAMA_MODEL = "your-installed-model"
+npm start
+```
+
+The application contacts only the loopback Ollama endpoint at `127.0.0.1:11434`. It sends meeting text for summaries and retrieved evidence for answers. The initial decision, action, and glossary extraction remains heuristic. Mentions, source extracts and original transcripts are retained for verification. When the local model is unavailable or returns no usable response, the application falls back to heuristic extraction and evidence retrieval. The status screen distinguishes configuration from actual processing mode.
+
+Model downloads require a separate network connection and available disk/compute resources. Make sure both your organization and the specific local model deployment are approved for sensitive workplace content. Generated answers can still be inaccurate even when based on sources.
+
+## Data safety
+
+Use synthetic or explicitly authorized information. Confirm your employer's rules for recording and storing conversation transcripts, confidential code and internal system information. Do not paste secrets, access tokens, personal customer information or security-sensitive material. A local database is not automatically encrypted or access-controlled; restrict access to the host and storage directory. This single-user MVP is intended for loopback use, not exposure to a shared network or the internet.
+
+JSON exports contain original source text. Store them with the same care as the database, and do not commit either to a repo.
+
+## Tests
+
+From the project folder:
+
+```sh
+npm test
+```
+
+The tests expect a supported Node.js version and use synthetic transcripts only. API integration tests start a separate temporary local server and remove their temporary data when done.
+
+See [Architecture](docs/architecture.md) for more about the data flow and extension roadmap. See [AGENTS.md](AGENTS.md) for project conventions.
