@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { importMetadata, consentConfirmed, confirmConsent, transcriptLines, updateActionTracking } from './meeting.mjs';
 import { checkToken, tokenConfigured, updateReferences, readDeveloperContext } from './developer.mjs';
 import { createOllamaChat, generateSummary, generateAnswer } from './llm.mjs';
 import { HybridRetriever, createOllamaEmbedder } from './semantic.mjs';
@@ -24,6 +25,7 @@ const list=table=>db.prepare(`SELECT payload FROM ${table} ORDER BY rowid DESC`)
 const get=(table,id)=>{const row=db.prepare(`SELECT payload FROM ${table} WHERE id=?`).get(id);return row?JSON.parse(row.payload):null};
 const remove=(table,id)=>db.prepare(`DELETE FROM ${table} WHERE id=?`).run(id);
 const allState=()=>({meetings:list('meetings'),entities:list('entities')});
+const availableState=()=>({meetings:list('meetings').filter(consentConfirmed),entities:list('entities')});
 if(!db.prepare("SELECT value FROM config WHERE key='seeded'").get()){
   db.exec('BEGIN');
   try { for(const e of seedEntities) upsert('entities',e);db.prepare("INSERT INTO config VALUES ('seeded','yes')").run();db.exec('COMMIT'); } catch(e){db.exec('ROLLBACK');throw e}
@@ -36,6 +38,7 @@ for (const m of list('meetings')) {
   if(m.processingMode==='local-model+heuristics'&&!Object.hasOwn(m,'generatedSummary')){
     migrated={...migrated,legacyGeneratedSummary:m.summary,summary:processTranscript(m,list('entities')).summary,generatedSummary:null,processingMode:'heuristic',summaryGeneration:{mode:'heuristic',reason:'legacy-unvalidated'}};
   }
+  if(!m.consent)migrated={...migrated,sourceFormat:m.sourceFormat||'text',sourceName:m.sourceName||null,consent:{state:'legacy-unconfirmed',at:null}};
   if(migrated!==m)upsert('meetings',migrated);
 }
 const model=process.env.OLLAMA_MODEL?.trim() || '';
@@ -98,14 +101,14 @@ const server=http.createServer(async(req,res)=>{
     if(method==='GET'&&p==='/api/state')return json(res,200,allState());
     if(method==='GET'&&p==='/api/status')return json(res,200,{mode:localAI?'local-model-configured':'heuristic',model:localAI?model:null,storage:'SQLite',network:'loopback only',retrievalMode:embed?'hybrid-configured':'lexical',embeddingModel:embeddingModel||null,storeModelSummary,chatConfigured:localAI,contextEnabled,contextAllowUnreviewed:allowUnreviewed});
     if(method==='GET'&&p==='/api/export'){
-      res.setHeader('Content-Disposition','attachment; filename="workbrain-export.json"');return json(res,200,{...allState(),exportedAt:new Date().toISOString(),schemaVersion:2});
+      res.setHeader('Content-Disposition','attachment; filename="workbrain-export.json"');return json(res,200,{...allState(),exportedAt:new Date().toISOString(),schemaVersion:3});
     }
     if(p==='/api/context/search'||p==='/api/context/audit'){
       const operation=p.endsWith('search')?'search':'audit';
       if(!contextEnabled)error(404,'Developer context API is disabled');
       if(!checkToken(req.headers.authorization,contextToken)){audit(operation,'denied');error(401,'Invalid developer context token');}
       if(operation==='search'&&method==='POST'){
-        try{const input=await body(req);const result=readDeveloperContext({state:allState(),input,allowUnreviewed});audit('search','success',result.sources.length);return json(res,200,result);}
+        try{const input=await body(req);const result=readDeveloperContext({state:availableState(),input,allowUnreviewed});audit('search','success',result.sources.length);return json(res,200,result);}
         catch(e){audit('search','rejected');throw e;}
       }
       if(operation==='audit'&&method==='GET'){
@@ -125,10 +128,22 @@ const server=http.createServer(async(req,res)=>{
     }
     if(method==='POST'&&p==='/api/meetings'){
       const x=await body(req);
-      const m={id:randomUUID(),title:str(x.title,'Title',200),date:str(x.date,'Date',32),transcript:(str(x.transcript,'Transcript',1_000_000),x.transcript),createdAt:new Date().toISOString()};
+      const metadata=importMetadata(x);
+      const m={...metadata,id:randomUUID(),title:str(x.title,'Title',200),date:str(x.date,'Date',32),transcript:(str(x.transcript,'Transcript',1_000_000),x.transcript),createdAt:new Date().toISOString()};
       if(!/^\d{4}-\d{2}-\d{2}$/.test(m.date)||Number.isNaN(Date.parse(m.date))||new Date(m.date).toISOString().slice(0,10)!==m.date)error(400,'Date must be YYYY-MM-DD');
+      if(m.sourceFormat!=='text'&&!transcriptLines(m.transcript,m.sourceFormat).length)error(400,'No valid timed cues found in transcript');
       const item=enrichMeeting({...m,...await analyze(m,list('entities'))});
       upsert('meetings',item);retriever.clear();return json(res,201,item);
+    }
+    const consentRoute=p.match(/^\/api\/meetings\/([^/]+)\/consent$/);
+    if(consentRoute&&method==='POST'){
+      const input=await body(req),m=get('meetings',consentRoute[1]);if(!m)error(404,'Meeting not found');
+      const updated=confirmConsent(m,input);upsert('meetings',updated);retriever.clear();return json(res,200,updated);
+    }
+    const trackingRoute=p.match(/^\/api\/meetings\/([^/]+)\/actions\/([^/]+)\/tracking$/);
+    if(trackingRoute&&method==='PUT'){
+      const input=await body(req),m=get('meetings',trackingRoute[1]);if(!m)error(404,'Meeting not found');
+      const updated=updateActionTracking(m,trackingRoute[2],input);upsert('meetings',updated);retriever.clear();return json(res,200,updated);
     }
     const referenceRoute=p.match(/^\/api\/meetings\/([^/]+)\/references$/);
     if(referenceRoute&&method==='PUT'){
@@ -149,25 +164,25 @@ const server=http.createServer(async(req,res)=>{
     if(meetRoute&&(method==='DELETE'||method==='POST')){
       const id=meetRoute[1],m=get('meetings',id);if(!m)error(404,'Meeting not found');
       if(method==='DELETE'&&!meetRoute[2]){remove('meetings',id);retriever.clear();return json(res,200,{ok:true})}
-      if(method==='POST'&&meetRoute[2]){const analysis=await analyze(m,list('entities'));const latest=get('meetings',id);if(!latest||latest.revision!==m.revision)error(409,'Meeting changed; retry reprocessing');const updated={...enrichMeeting({...m,...analysis},m),revision:m.revision+1,updatedAt:new Date().toISOString()};upsert('meetings',updated);retriever.clear();return json(res,200,updated)}
+      if(method==='POST'&&meetRoute[2]){if(!consentConfirmed(m))error(403,'Confirm transcript authorization before reprocessing');const analysis=await analyze(m,list('entities'));const latest=get('meetings',id);if(!latest||latest.revision!==m.revision)error(409,'Meeting changed; retry reprocessing');const updated={...enrichMeeting({...m,...analysis},m),revision:m.revision+1,updatedAt:new Date().toISOString()};upsert('meetings',updated);retriever.clear();return json(res,200,updated)}
     }
     if(method==='POST'&&p==='/api/ask'){
       const {query:q,verifiedOnly=false,asOf=null,lexicalOnly=false,generate=true}=await body(req);const query=str(q,'Question',3000);
       if(typeof generate!=='boolean'||typeof lexicalOnly!=='boolean'||typeof verifiedOnly!=='boolean'||(asOf!==null&&!validDate(asOf)))error(400,'Invalid search filter');
       const generation=retriever.generation;
-      let {sources,retrieval}=await retriever.search({query,verifiedOnly,asOf,...allState()},{lexicalOnly});
-      if(generation!==retriever.generation){sources=searchContext({query,verifiedOnly,asOf,...allState()}).slice(0,8);retrieval={mode:'lexical',reason:'workspace-changed'};}
+      let {sources,retrieval}=await retriever.search({query,verifiedOnly,asOf,...availableState()},{lexicalOnly});
+      if(generation!==retriever.generation){sources=searchContext({query,verifiedOnly,asOf,...availableState()}).slice(0,8);retrieval={mode:'lexical',reason:'workspace-changed'};}
       let generationInfo={mode:'retrieval',reason:!generate?'requested':model?'local-model-unavailable':'not-configured'};
       if(localAI&&sources.length&&generate){
         const snapshot=retriever.generation;
         try{
           const result=await generateAnswer(chat,query,sources);
           if(snapshot===retriever.generation)return json(res,200,{...result,sources,retrieval,generation:{mode:'local-model',model},mode:'local-model'});
-          sources=searchContext({query,verifiedOnly,asOf,...allState()}).slice(0,8);
+          sources=searchContext({query,verifiedOnly,asOf,...availableState()}).slice(0,8);
           retrieval={mode:'lexical',reason:'workspace-changed'};
           generationInfo={mode:'retrieval',reason:'workspace-changed'};
         }catch{
-          if(snapshot!==retriever.generation){sources=searchContext({query,verifiedOnly,asOf,...allState()}).slice(0,8);retrieval={mode:'lexical',reason:'workspace-changed'};}
+          if(snapshot!==retriever.generation){sources=searchContext({query,verifiedOnly,asOf,...availableState()}).slice(0,8);retrieval={mode:'lexical',reason:'workspace-changed'};}
           generationInfo={mode:'retrieval',reason:'model-unavailable-or-invalid'};
         }
       }else if(localAI&&generate&&!sources.length) generationInfo={mode:'retrieval',reason:'no-evidence'};

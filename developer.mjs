@@ -53,7 +53,7 @@ export function readDeveloperContext({state,input,allowUnreviewed=false}){
   const found=searchContext({...state,...args}).slice(0,args.limit);
   const byId=new Map(state.meetings.map(m=>[m.id,m]));
   const sources=found.map(r=>({
-    meetingId:r.meetingId,claimId:r.claimId,kind:r.kind,title:r.title,date:r.date,status:r.status,reviewState:r.reviewState||'unreviewed',
+    meetingId:r.meetingId,claimId:r.claimId,kind:r.kind,title:r.title,date:r.date,status:r.status,reviewState:r.reviewState||'unreviewed',tracking:r.tracking||null,
     text:r.text,sourceQuote:r.sourceQuote,evidence:r.evidence,effectiveFrom:r.effectiveFrom,effectiveTo:r.effectiveTo,
     references:(byId.get(r.meetingId)?.references||[]).slice(0,20)
   }));

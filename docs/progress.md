@@ -7,6 +7,6 @@
 | Phase 2 v0.3 — hybrid semantic retrieval | Implemented | 15 automated tests; fixture-based semantic retrieval, filtering, bounded cache, fallback and Ollama request contract; real model evaluation pending |
 | Phase 3 v0.4 — structured local LLM | Implemented | 20 automated tests; strict JSON/quote checks, synthetic adapter API, fallback, retention controls; real-model evaluation pending |
 | Phase 4 v0.5 — developer workflow | Implemented local scope | 26 automated tests; local MCP subprocess, protected read-only context API, structured references, metadata audit; live GitHub/Jira synchronization not configured |
-| Phase 5 — meeting workflow | Pending | Consent, file import, timestamps, action tracking |
+| Phase 5 v0.6 — meeting workflow | Implemented local scope | 33 automated tests across all phases; consent-gated imports, caption provenance, action persistence, dashboard and UI rendering smoke. Real browser/editor/model validation pending |
 
 External provider/model availability and employer consent must be verified before processing real work material.

@@ -4,11 +4,11 @@ const digest = value => createHash('sha256').update(JSON.stringify(value)).diges
 export const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
 const normalized = v => String(v??'').replace(/\s+/g,' ').trim();
 function locate(raw, item) {
-  if (item.evidence && raw.slice(item.evidence.start,item.evidence.end)===item.sourceQuote) return item.evidence;
+  if (item.evidence && Number.isInteger(item.evidence.start)&&Number.isInteger(item.evidence.end)&&item.evidence.start>=0&&item.evidence.end>item.evidence.start&&item.evidence.end<=raw.length&&raw.slice(item.evidence.start,item.evidence.end)===item.sourceQuote) return item.evidence;
   const quote=String(item.sourceQuote||'');
   if (!quote) return null;
   let i=raw.indexOf(quote);
-  if (i>=0) return {start:i,end:i+quote.length};
+  if (i>=0) return raw.indexOf(quote,i+1)<0?{start:i,end:i+quote.length}:null;
   // Legacy extraction collapsed whitespace. Only recover an exact, uniquely identifiable span.
   const pattern=quote.trim().split(/\s+/).map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('\\s+');
   if (!pattern) return null;
@@ -33,7 +33,7 @@ export function enrichMeeting(meeting, previous=meeting) {
       current.add(id);
       const prior=old.get(id)||archived.get(id);
       return {...item,id,sourceQuote,evidence: evidence?{...evidence,meetingId:meeting.id}:null,
-        review:prior?.review||{state:'unreviewed',version:0,history:[]}};
+        review:prior?.review||{state:'unreviewed',version:0,history:[]},...(kind==='actions'?{tracking:prior?.tracking||{state:'untracked',version:0,history:[]}}:{})};
     });
   }
   for(const kind of kinds) for(const item of previous[kind]||[]) {

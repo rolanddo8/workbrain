@@ -6,7 +6,7 @@ This single-user MVP is intentionally simple: a local browser UI plus a Node.js 
 
 ```mermaid
 flowchart LR
-  A[Paste transcript] --> B[Node HTTP API]
+  A[Authorized paste or TXT/VTT/SRT import] --> B[Node HTTP API]
   G[Entity glossary] --> E[Local extraction engine]
   B --> E
   B --> D[(Local SQLite)]
@@ -56,7 +56,7 @@ JSON request body for POST/PUT. API operations are local and intended for a sing
 | Method | Path | Contract |
 |---|---|---|
 | GET | `/api/state` | `{ meetings, entities }` |
-| POST | `/api/meetings` | Accepts `{ title, date, transcript }`; returns created meeting |
+| POST | `/api/meetings` | Accepts `{ title, date, transcript, consent:true, sourceFormat?, sourceName? }`; returns created meeting |
 | DELETE | `/api/meetings/:id` | Removes meeting and derived meeting context |
 | POST | `/api/meetings/:id/reprocess` | Regenerates candidate knowledge using current glossary |
 | POST | `/api/entities` | Accepts `{ name, type, aliases, description }`; returns created entity |
@@ -78,11 +78,11 @@ import { seedEntities, processTranscript, searchContext } from "./engine.mjs";
 - `processTranscript({ title, date, transcript }, entities)`: derive candidate knowledge and recognized or unknown terms.
 - `searchContext({ query, meetings, entities })`: retrieve related evidence for answers.
 
-The local engine is a replaceable boundary for future semantic retrieval and approved LLM use. If `OLLAMA_MODEL` is configured, the HTTP server sends a bounded transcript (up to 20,000 characters) and glossary names to the local model for summarization; question answers use the retrieved source set, limited per extract. The original remains untruncated in storage. Failed or empty model responses fall back to deterministic mode. The model is not used to confirm extracted claims, and citations must be verified.
+The local engine is a replaceable boundary for future semantic retrieval and approved LLM use. If `OLLAMA_MODEL` is configured, the HTTP server sends a bounded transcript (up to 12,000 characters) and glossary names to the local model for summarization; question answers use the retrieved source set, limited per extract. The original remains untruncated in storage. Failed or empty model responses fall back to deterministic mode. The model is not used to confirm extracted claims, and citations must be verified.
 
 ## Human review and temporal knowledge (v0.2)
 
-Each derived claim includes a stable ID tied to the meeting, classification, text and exact source span (UTF-16 offsets, end exclusive). The review object tracks state, optimistic version, effective dates, relationships, and append-only review events. It never replaces the extracted status or transcript. Legacy records are migrated locally at startup; ambiguous legacy spans cannot be verified. Reprocessing preserves unchanged review records and archives claims that disappear. Review history is retained in export schema version 2.
+Each derived claim includes a stable ID tied to the meeting, classification, text and exact source span (UTF-16 offsets, end exclusive). The review object tracks state, optimistic version, effective dates, relationships, and append-only review events. It never replaces the extracted status or transcript. Legacy records are migrated locally at startup; ambiguous legacy spans cannot be verified. Reprocessing preserves unchanged review records and archives claims that disappear. Review history is retained in the export (currently schema version 3).
 
 | Method | Path | Contract |
 |---|---|---|
@@ -121,13 +121,25 @@ Context API is disabled unless `WORKBRAIN_CONTEXT_TOKEN` is 32–128 URL-safe ch
 
 Reference storage does not call GitHub/Jira, and no external credentials are configured. Manual references are not external verification. Live provider sync requires separate authorized integration and policy review.
 
+## Meeting workflow (v0.6)
+
+`meeting.mjs` validates explicit consent, source format and filename, parses recognized plain-text speaker/timing prefixes and WebVTT/SRT cues, and updates independent versioned action tracking. The browser reads a selected UTF-8 file locally and sends decoded source text without changing file line endings. Original source is immutable after import. Cue metadata is not interpreted as executable markup; evidence offsets remain UTF-16 indexes in raw text, and speaker/time attribution is best-effort, never inferred when missing. Raw retrieval excerpts may include cue markup as source evidence. No speech-to-text or recording is performed.
+
+| Method | Path | Contract |
+|---|---|---|
+| POST | `/api/meetings` | Existing fields + required `consent:true`, optional `sourceFormat:'text'|'vtt'|'srt'` and `sourceName` |
+| POST | `/api/meetings/:id/consent` | `{consent:true}`; confirms an existing legacy meeting |
+| PUT | `/api/meetings/:id/actions/:claimId/tracking` | `{version,state,assignee,dueDate,note}` with state untracked/open/in_progress/done/cancelled |
+
+Legacy imports without attestation remain visible locally, but are filtered out from both search and model processing until consent is confirmed. Export schema version 3 contains consent, reference and tracking metadata. Action tracking is independent of extracted status/review and has optimistic version checks and history. Unchanged claim IDs retain tracking through reprocessing; disappeared claims remain archived. The dashboard displays local-calendar due/overdue tracked actions; no notifications are sent outside WorkBrain. The consent record is user-attested, not independent legal proof.
+
 ## Future phases
 
 1. **Review and temporal knowledge (implemented in v0.2):** persisted human review, exact evidence spans, version history, effective dates and explicit duplicate/conflict/supersession links. Automatic conflict inference is intentionally not enabled.
 2. **Semantic retrieval (implemented in v0.3):** optional local Ollama embeddings, lexical/alias fusion and strict review filters. Synthetic fixture tests validate integration; real local model evaluation is still required before workplace use.
 3. **Optional local LLM pipeline (implemented in v0.4):** structured schema checks, exact quote validation, data-role isolation, bounded context, fallback, retention control. Tests use a synthetic model adapter; real-model performance and injection resistance require separate evaluation.
 4. **Developer workflow (implemented local scope in v0.5):** read-only token-protected API/MCP, manual safe GitHub/Jira references, bounded metadata audit. Live external synchronization requires separate authorization. No automatic code changes.
-5. **Meeting workflow:** consent-based import or approved transcription, speaker/time provenance, action tracking and notifications.
+5. **Meeting workflow (implemented local scope in v0.6):** consent-gated paste/TXT/VTT/SRT imports, exact source speaker/time provenance, versioned action tracking and dashboard due reminders. Recording, speech-to-text and external notifications are not enabled.
 
 ## Security and operations
 

@@ -32,7 +32,7 @@ The application writes SQLite data locally (default: `data/workbrain.sqlite`). U
 ## Typical workflow
 
 1. Open **Glossary** and add the names, aliases and descriptions of the systems or teams you work with. Include common speech-to-text errors as aliases only when you are sure they refer to the same entity.
-2. Open **Meetings**, paste a transcript and give it a title and date. Save it to extract a summary and identify known entities, decisions and action items.
+2. Open **Meetings**, paste a transcript or import a UTF-8 TXT/VTT/SRT file, give it a title and date and confirm authorization. Save it to extract a summary and identify known entities, decisions and action items.
 3. Review every extracted claim against its original transcript. A proposal is not proof that a change was implemented. The entity glossary is editable.
 4. Open **Ask** and search with a keyword or question, for example "BOS idempotency". Review the referenced extracts before acting.
 5. Export a backup in Settings. Reprocess an existing meeting after improving the glossary if needed.
@@ -137,6 +137,14 @@ The token-required `POST /api/context/search` route provides the same evidence; 
 
 Open a meeting and select **Add reference** to store a manually confirmed GitHub issue/PR (`owner/repo#123`), commit (`owner/repo@SHA`) or Jira issue (`PROJECT-123`). They are returned with related evidence, and GitHub link destinations are derived from validated identifiers. Reference metadata is user-entered, not verified through GitHub/Jira; live synchronization would require approved credentials and access, and is not enabled.
 
+## Meeting workflow (v0.6)
+
+Paste an authorized transcript or select an existing local UTF-8 TXT, WebVTT or SRT file. WorkBrain reads it locally, retains the decoded original text (including line endings from a file), records the format and filename, and requires the user to confirm authorization before storing or processing it. This confirmation records the user's attestation; it does not prove that all participants or the employer gave permission. Existing imports without recorded consent remain viewable/exportable locally but are excluded from Ask, developer retrieval and reprocessing until explicitly confirmed in the meeting.
+
+For recognized timestamped cue lines and speaker labels, derived evidence shows the source speaker and time range where available. Speaker identities are not authenticated, and missing timing or attribution is not inferred. Overlapping or malformed captions may need manual review. Raw text remains intact, including caption metadata; file bytes other than the decoded UTF-8 text are not retained.
+
+In Actions or the meeting detail, select **Track action** to set an independent status (untracked, open, in progress, done or cancelled), owner, due date and note. Tracking revisions persist independently of extracted action status and human review. Open tracked tasks with a due date today or earlier appear as due/overdue in the local dashboard. No background recording, automatic transcription or external push notifications occur. Use an approved transcription tool to obtain source text and import it with permission.
+
 ## Data safety
 
 Use synthetic or explicitly authorized information. Confirm your employer's rules for recording and storing conversation transcripts, confidential code and internal system information. Do not paste secrets, access tokens, personal customer information or security-sensitive material. A local database is not automatically encrypted or access-controlled; restrict access to the host and storage directory. This single-user MVP is intended for loopback use, not exposure to a shared network or the internet.
@@ -152,5 +160,7 @@ npm test
 ```
 
 The tests expect a supported Node.js version and use synthetic transcripts only. API integration tests start a separate temporary local server and remove their temporary data when done.
+
+For a manual end-to-end check on your own device, see [Acceptance testing](docs/testing.md). See [Development progress](docs/progress.md) for milestone status.
 
 See [Architecture](docs/architecture.md) for more about the data flow and extension roadmap. See [AGENTS.md](AGENTS.md) for project conventions.

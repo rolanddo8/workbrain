@@ -1,3 +1,4 @@
+import { transcriptLines, provenanceForSpan } from './meeting.mjs';
 import { currentClaimIds } from './review.mjs';
 // Local, deterministic baseline. It does not send data to any external service.
 export const seedEntities = [
@@ -67,20 +68,23 @@ function uniqueItems(items) {
     seen.add(key); return true;
   });
 }
-export function processTranscript({ title = '', date = '', transcript = '' } = {}, entities = seedEntities) {
+export function processTranscript({ title = '', date = '', transcript = '', sourceFormat='text' } = {}, entities = seedEntities) {
   // All extracted claims are source excerpts; no fabricated facts or participants.
   const raw=String(transcript??'');
-  const segments=[...raw.matchAll(/[^\r\n]+/g)].flatMap(line=>{
-    const matches=[...line[0].matchAll(/.+?(?:[.!?](?=\s+[\p{Lu}\d])|$)/gu)];
-    return matches.map(m=>{const trimmed=m[0].trim();const start=line.index+m.index+m[0].indexOf(trimmed);return {text:trimmed.replace(/\s+/g,' '),start,end:start+trimmed.length};}).filter(x=>x.text);
+  const lines=transcriptLines(raw,sourceFormat);
+  const segments=lines.flatMap(line=>{
+    const original=raw.slice(line.start,line.end);
+    const matches=[...original.matchAll(/.+?(?:[.!?](?=\s+[\p{Lu}\d])|$)/gu)];
+    return matches.map(m=>{const trimmed=m[0].trim();const start=line.start+m.index+m[0].indexOf(trimmed);return {text:trimmed.replace(/\s+/g,' '),start,end:start+trimmed.length,speaker:line.speaker,startMs:line.startMs,endMs:line.endMs};}).filter(x=>x.text);
   });
-  const mentions = matchingEntities(`${title}\n${transcript}`, entities).map(e => e.id);
+  const sourceText=sourceFormat==='text'?transcript:lines.map(l=>l.text+' '+(l.speaker||'')).join('\n');
+  const mentions = matchingEntities(`${title}\n${sourceText}`, entities).map(e => e.id);
   const decisions = [], actions = [], knowledge = [], ranked = [];
   for (let index = 0; index < segments.length; index++) {
     const segment=segments[index];
-    const evidence={start:segment.start,end:Math.min(segment.end,segment.start+1200)};
+    const evidence={start:segment.start,end:Math.min(segment.end,segment.start+1200),speaker:segment.speaker,startMs:segment.startMs,endMs:segment.endMs};
     const sourceQuote=raw.slice(evidence.start,evidence.end);
-    const text = statement(segment.text);
+    const text = statement(segment.text.replace(/^<v\s+[^<>]{1,80}>/i,'').replace(/<\/v>$/i,''));
     const item = status => ({ text: text.slice(0, 950), sourceQuote, evidence, status });
     if (!text) continue;
     const entitiesHere = matchingEntities(text, entities);
@@ -98,7 +102,7 @@ export function processTranscript({ title = '', date = '', transcript = '' } = {
     ranked.push({ text: text.slice(0, 360), weight: isQuestion ? weight * .6 : weight, index });
   }
   const top = ranked.sort((a,b) => b.weight-a.weight || a.index-b.index).slice(0,5).sort((a,b) => a.index-b.index).map(s => s.text);
-  const acronymCandidates = new Set((String(title) + '\n' + String(transcript)).match(/\b[A-Z][A-Z0-9]{1,9}\b/g) || []);
+  const acronymCandidates = new Set((String(title) + '\n' + String(sourceText)).match(/\b[A-Z][A-Z0-9]{1,9}\b/g) || []);
   const unknowns = [...acronymCandidates].filter(a => !USUAL_ACRONYMS.has(a) && !entities.some(e => termsFor(e).some(alias => hasAlias(alias,a))) && !/^\d+$/.test(a)).slice(0,25);
   return {
     summary: top.join('\n') || 'No transcript content provided.',
@@ -120,7 +124,7 @@ function meetingFacts(meeting) {
     const text = typeof value === 'string' ? value : value?.text || value?.summary || '';
     if (!text || !text.trim()) return;
     const source = value?.sourceQuote || sourceQuote || (kind === 'transcript' ? text : null);
-    out.push({ title, text: text.trim().slice(0, 1800), meetingId: id, kind, date, status: value?.status || null, claimId:value?.id||null, reviewState:value?.review?.state||null, evidence:value?.evidence||null, effectiveFrom:value?.review?.effectiveFrom||null, effectiveTo:value?.review?.effectiveTo||null, sourceQuote: source ? source.slice(0, 2500) : null, indexText: [text, source].filter(Boolean).join(' ') });
+    out.push({ title, text: text.trim().slice(0, 1800), meetingId: id, kind, date, status: value?.status || null, claimId:value?.id||null, reviewState:value?.review?.state||null, tracking:value?.tracking||null, evidence:value?.evidence||null, effectiveFrom:value?.review?.effectiveFrom||null, effectiveTo:value?.review?.effectiveTo||null, sourceQuote: source ? source.slice(0, 2500) : null, indexText: [text, source].filter(Boolean).join(' ') });
   };
   append('summary', p.summary);
   for (const kind of ['knowledge','decisions','actions']) {
@@ -128,12 +132,13 @@ function meetingFacts(meeting) {
   }
   // Fallback for facts not extracted by heuristics. Group sentences by 2 to preserve nearby context.
   const raw=String(meeting.transcript || p.transcript || meeting.rawTranscript || '');
+  const lines=transcriptLines(raw,meeting.sourceFormat||'text');
   // Exact bounded spans, with a small overlap to keep evidence near chunk boundaries.
   for(let start=0;start<raw.length;){
     let end=Math.min(start+1400,raw.length);
     if(end<raw.length){const boundary=raw.lastIndexOf('\n',end-1);if(boundary>start+500)end=boundary+1;}
     const sourceQuote=raw.slice(start,end);
-    append('transcript',{text:sourceQuote,sourceQuote,evidence:{start,end,meetingId:id}});
+    append('transcript',{text:sourceQuote,sourceQuote,evidence:{start,end,meetingId:id,...provenanceForSpan(lines,start,end)}});
     if(end===raw.length)break;
     start=end-100;
   }
@@ -166,7 +171,7 @@ export function rankCandidates({query = '', meetings = [], entities = seedEntiti
     const correctionPenalty = /^Possible transcription correction:/i.test(r.text) ? 1.5 : 0;
     const score = Math.max(0,lexical + entityScore + exact - correctionPenalty);
     const structuredEvidence = queryTokens.some(t => wordset.has(t)) || entityScore > 1;
-    return { title:r.title, text:r.text, meetingId:r.meetingId, kind:r.kind, status:r.status, claimId:r.claimId||null, reviewState:r.reviewState||null, evidence:r.evidence||null, effectiveFrom:r.effectiveFrom||null,effectiveTo:r.effectiveTo||null, sourceQuote:r.sourceQuote, date:r.date, candidateText:r.indexText.slice(0,4000), candidateIndex:index, titleOnly:!structuredEvidence, score:score ? Math.round((score + (structuredEvidence ? kindBonus[r.kind] || 0 : 0) + (r.reviewState==='verified'?2:0))*100)/100 : 0 };
+    return { title:r.title, text:r.text, meetingId:r.meetingId, kind:r.kind, status:r.status, claimId:r.claimId||null, reviewState:r.reviewState||null, tracking:r.tracking?{state:r.tracking.state,assignee:r.tracking.assignee,dueDate:r.tracking.dueDate}:null, evidence:r.evidence||null, effectiveFrom:r.effectiveFrom||null,effectiveTo:r.effectiveTo||null, sourceQuote:r.sourceQuote, date:r.date, candidateText:r.indexText.slice(0,4000), candidateIndex:index, titleOnly:!structuredEvidence, score:score ? Math.round((score + (structuredEvidence ? kindBonus[r.kind] || 0 : 0) + (r.reviewState==='verified'?2:0))*100)/100 : 0 };
   }).filter(r => includeUnmatched||r.score > 0).sort((a,b) => b.score-a.score || (b.date||'').localeCompare(a.date||'') || a.text.length-b.text.length);
   return ranks;
 }

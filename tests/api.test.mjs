@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -64,7 +65,7 @@ test('local API imports and persists meetings, updates glossary, answers from ev
 
     // Entity is added after meeting import, then the original is reprocessed.
     const raw = '  Alex: QZX handles fictional retry requests.\nMorgan: We agreed to document retry behavior.\nMorgan: I will write a test tomorrow.\n';
-    const body = { title: 'Synthetic retry policy discussion', date: '2026-12-30', transcript: raw };
+    const body = { consent:true,title: 'Synthetic retry policy discussion', date: '2026-12-30', transcript: raw };
     const meeting = await server.request('/api/meetings', 'POST', body);
     assert.equal(meeting.status, 201);
     assert.ok(meeting.data.id);
@@ -128,7 +129,7 @@ test('local API validates input and blocks cross-origin mutation', { timeout: 10
     server = await startServer(dir);
     const invalid = await server.request('/api/meetings', 'POST', { title: '', date: 'bad', transcript: 'test' });
     assert.equal(invalid.status, 400);
-    const invalidDate = await server.request('/api/meetings', 'POST', { title: 'Test', date: '2026-02-31', transcript: 'test' });
+    const invalidDate = await server.request('/api/meetings', 'POST', { consent:true,title: 'Test', date: '2026-02-31', transcript: 'test' });
     assert.equal(invalidDate.status, 400);
     const forbidden = await server.request('/api/entities', 'POST', { name: 'Unwanted', type: 'system' }, { Origin: 'https://untrusted.example' });
     assert.equal(forbidden.status, 403);
@@ -148,8 +149,8 @@ test('review history survives reprocessing and restart; verified-only search res
   let server;
   try{
     server=await startServer(dir);
-    const first=await server.request('/api/meetings','POST',{title:'Fictional policy',date:'2026-01-01',transcript:'  Alex: Example Service uses   retry policy alpha.\r\n'});
-    const second=await server.request('/api/meetings','POST',{title:'Fictional policy update',date:'2026-02-01',transcript:'Sam: Example Service uses retry policy beta.'});
+    const first=await server.request('/api/meetings','POST',{consent:true,title:'Fictional policy',date:'2026-01-01',transcript:'  Alex: Example Service uses   retry policy alpha.\r\n'});
+    const second=await server.request('/api/meetings','POST',{consent:true,title:'Fictional policy update',date:'2026-02-01',transcript:'Sam: Example Service uses retry policy beta.'});
     assert.equal(first.status,201);assert.equal(second.status,201);
     const a=first.data.knowledge[0],b=second.data.knowledge[0];
     assert.equal(first.data.transcript.slice(a.evidence.start,a.evidence.end),a.sourceQuote);
@@ -182,7 +183,7 @@ test('local model pipeline stores exact summary evidence, falls back on invalid 
   let server;
   try{
     server=await startServer(dir,{mockChat:true,env:{OLLAMA_MODEL:'fixture'}});
-    const input={title:'Queue fixture',date:'2026-01-01',transcript:'Alex: Example Queue stores requests during temporary failures.'};
+    const input={consent:true,title:'Queue fixture',date:'2026-01-01',transcript:'Alex: Example Queue stores requests during temporary failures.'};
     const m=await server.request('/api/meetings','POST',input);
     assert.equal(m.status,201);assert.equal(m.data.processingMode,'local-model+heuristics');
     const point=m.data.generatedSummary.points[0];
@@ -218,7 +219,7 @@ test('developer context API and real MCP stdio subprocess enforce token and revi
     await server.stop();
     server=await startServer(dir,{env:{WORKBRAIN_CONTEXT_TOKEN:token}});
     assert.equal((await server.request('/api/context/search','POST',{query:'demo'})).status,401);
-    const m=await server.request('/api/meetings','POST',{title:'Synthetic developer demo',date:'2026-01-01',transcript:'Example Service stores demo records.'});
+    const m=await server.request('/api/meetings','POST',{consent:true,title:'Synthetic developer demo',date:'2026-01-01',transcript:'Example Service stores demo records.'});
     const c=m.data.knowledge[0];
     const reviewed=await server.request('/api/meetings/'+m.data.id+'/claims/knowledge/'+c.id,'PUT',{state:'verified',version:0});
     const references=await server.request('/api/meetings/'+m.data.id+'/references','PUT',{revision:reviewed.data.revision,references:[{provider:'github',kind:'pull',key:'example/project#123'},{provider:'jira',kind:'issue',key:'DEMO-1'}]});
@@ -248,4 +249,39 @@ test('developer context API and real MCP stdio subprocess enforce token and revi
     assert.ok(!JSON.stringify(audit.data).includes(token));assert.ok(!JSON.stringify(audit.data).includes('demo'));
     client.stdin.end();await once(client,'exit');client=null;
   }finally{if(client)client.kill();if(server)await server.stop();await rm(dir,{recursive:true,force:true})}
+});
+
+test('consent-based caption import, tracking, and legacy consent gate survive local restart',{timeout:20000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'workbrain-meeting-'));
+  let server;
+  try{
+    server=await startServer(dir);
+    const input={title:'Caption demo',date:'2026-01-01',sourceFormat:'vtt',sourceName:'demo.vtt',transcript:'WEBVTT\r\n\r\n00:00:10.000 --> 00:00:12.000\r\n<v Alex>I will test the queue.</v>\r\n'};
+    assert.equal((await server.request('/api/meetings','POST',input)).status,400);
+    assert.equal((await server.request('/api/meetings','POST',{...input,consent:true,transcript:'not a cue'})).status,400);
+    const imported=await server.request('/api/meetings','POST',{...input,consent:true});
+    assert.equal(imported.status,201);assert.equal(imported.data.transcript,input.transcript);assert.equal(imported.data.consent.state,'confirmed');
+    const a=imported.data.actions[0];assert.equal(a.evidence.speaker,'Alex');assert.equal(a.evidence.startMs,10000);
+    const url='/api/meetings/'+imported.data.id+'/actions/'+a.id+'/tracking';
+    const tracked=await server.request(url,'PUT',{version:0,state:'open',assignee:'Alex',dueDate:'2026-02-01'});
+    assert.equal(tracked.status,200);assert.equal(tracked.data.actions[0].tracking.assignee,'Alex');
+    assert.equal((await server.request(url,'PUT',{version:0,state:'done'})).status,409);
+    const reprocessed=await server.request('/api/meetings/'+imported.data.id+'/reprocess','POST',{});
+    assert.equal(reprocessed.data.actions[0].tracking.state,'open');assert.equal(reprocessed.data.actions[0].tracking.history.length,1);
+    assert.equal(reprocessed.data.transcript,input.transcript);
+    await server.stop();
+    // Simulate an older stored import without recorded authorization.
+    const db=new DatabaseSync(join(dir,'workbrain.sqlite'));
+    const legacy={...reprocessed.data};delete legacy.consent;
+    db.prepare('UPDATE meetings SET payload=? WHERE id=?').run(JSON.stringify(legacy),legacy.id);db.close();
+    server=await startServer(dir);
+    const state=await server.request('/api/state');
+    assert.equal(state.data.meetings[0].consent.state,'legacy-unconfirmed');
+    assert.equal((await server.request('/api/ask','POST',{query:'queue'})).data.sources.filter(x=>x.meetingId===legacy.id).length,0);
+    assert.equal((await server.request('/api/meetings/'+legacy.id+'/reprocess','POST',{})).status,403);
+    assert.equal((await server.request('/api/meetings/'+legacy.id+'/consent','POST',{consent:true})).status,200);
+    assert.ok((await server.request('/api/ask','POST',{query:'queue'})).data.sources.some(x=>x.meetingId===legacy.id));
+    const persisted=await server.request('/api/state');
+    assert.equal(persisted.data.meetings[0].actions[0].tracking.dueDate,'2026-02-01');
+  }finally{if(server)await server.stop();await rm(dir,{recursive:true,force:true})}
 });
