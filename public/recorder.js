@@ -1,25 +1,25 @@
 import {CaptureSession,selectedSources,wavBlob,MAX_SECONDS} from './capture.js';
 import {ASRClient,timedSegments,toVTT} from './asr.js';
 const $=id=>document.getElementById(id);
-const controls=['discover','system-device','mic-device','consent','meeting-title','engine','language','test','start'];
-let capture=null,tracks=[],busy=false,started=0,interval=null,testTimeout=null,testing=false,urls=[],workers=new Map(),liveFailed=false,finalWords={},finalVTT='',captureLanguage='en',captureEngine='none';
+const controls=['discover','system-device','mic-device','consent','meeting-title','engine','language','test','start','keep-audio'];
+let capture=null,tracks=[],busy=false,started=0,interval=null,testTimeout=null,testing=false,urls=[],workers=new Map(),liveFailed=false,finalWords={},finalVTT='',captureLanguage='en',captureEngine='none',initialLiveVTT='',finalPass='',saved=false;
 const status=message=>{$('status').textContent=message};
 const permission=()=>{if(!$('consent').checked)throw Error('Confirm permission before accessing audio.')};
 function sources(){return selectedSources({consent:$('consent').checked,system:$('system-device').value,mic:$('mic-device').value})}
-function locked(value){busy=value;for(const id of controls)$(id).disabled=value;$('stop').disabled=!capture||capture.state!=='recording';$('discard').disabled=value||!tracks.length;$('second-pass').disabled=value||!tracks.length;$('download-vtt').disabled=value||!finalVTT}
+function locked(value){busy=value;for(const id of controls)$(id).disabled=value;$('stop').disabled=!capture||capture.state!=='recording';$('discard').disabled=value||(!tracks.length&&!finalVTT);$('second-pass').disabled=value||!tracks.length||saved;$('download-vtt').disabled=value||!finalVTT;$('save-meeting').disabled=value||!finalVTT||saved}
 function clock(s){return new Date(Math.max(0,s)*1000).toISOString().slice(11,19)}
 function closeWorkers(){for(const w of workers.values())w.close();workers.clear()}
 function reset(){
-  closeWorkers();for(const url of urls)URL.revokeObjectURL(url);urls=[];tracks=[];finalWords={};finalVTT='';liveFailed=false;
-  $('downloads').replaceChildren();$('levels').replaceChildren();$('live-transcript').replaceChildren();$('transcript-preview').textContent='';$('timer').textContent='00:00:00';$('discard').disabled=true;$('second-pass').disabled=true;$('download-vtt').disabled=true;
+  closeWorkers();for(const url of urls)URL.revokeObjectURL(url);urls=[];tracks=[];finalWords={};finalVTT='';initialLiveVTT='';finalPass='';saved=false;liveFailed=false;
+  $('downloads').replaceChildren();$('levels').replaceChildren();$('live-transcript').replaceChildren();$('transcript-preview').textContent='';$('timer').textContent='00:00:00';$('discard').disabled=true;$('second-pass').disabled=true;$('download-vtt').disabled=true;$('save-meeting').disabled=true;
 }
 function download(blob,name){const url=URL.createObjectURL(blob);urls.push(url);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>{URL.revokeObjectURL(url);urls=urls.filter(x=>x!==url)},5000)}
 function levels(list){$('levels').replaceChildren(...list.map(({kind})=>{const div=document.createElement('div');div.className='record-track';const label=document.createElement('span');label.textContent=kind==='system'?'System audio':'Microphone';const meter=document.createElement('meter');meter.id='level-'+kind;meter.min=0;meter.max=1;meter.value=0;div.append(label,meter);return div}))}
 function liveUpdate(kind,text){let el=$('live-'+kind);if(!el){el=document.createElement('pre');el.id='live-'+kind;$('live-transcript').append(el)}el.textContent=(kind==='system'?'System audio: ':'Microphone: ')+text.slice(-6000)}
-function showFinal(words){
-  const segments=timedSegments(words);if(!segments.length){finalVTT='';$('transcript-preview').textContent='No speech recognised.';return false}
+function showFinal(words,pass){
+  const segments=timedSegments(words);if(!segments.length){if(!finalVTT)$('transcript-preview').textContent='No speech recognised.';return false}
   const vtt=toVTT(segments);if(vtt.length>1_000_000)throw Error('Transcript exceeds WorkBrain import limit; export shorter recordings.');
-  finalWords=words;finalVTT=vtt;$('transcript-preview').textContent=vtt;$('live-transcript').replaceChildren();return true
+  finalWords=words;finalVTT=vtt;finalPass=pass;if(pass==='live')initialLiveVTT=vtt;$('transcript-preview').textContent=vtt;$('live-transcript').replaceChildren();return true
 }
 async function devices(){
   permission();if(!navigator.mediaDevices?.getUserMedia)throw Error('Audio capture requires a supported browser on localhost.');
@@ -35,7 +35,7 @@ async function devices(){
   }finally{probe?.getTracks().forEach(t=>t.stop());locked(false)}
 }
 async function start(test=false){
-  if(busy)return;const list=sources();if(tracks.length&&!confirm('Discard the previous unsaved recording?'))return;
+  if(busy)return;const list=sources();if((tracks.length||finalVTT)&&!saved&&!confirm('Discard the previous unsaved recording?'))return;
   reset();locked(true);testing=test;levels(list);captureLanguage=$('language').value;captureEngine=test?'none':$('engine').value;
   status(test?'Testing audio inputs…':'Preparing local recording…');
   try{
@@ -65,7 +65,7 @@ async function finish(message='Recording stopped.'){
       }
       if(captureEngine==='tinyasr'&&!liveFailed){
         status('Finalizing live transcription…');
-        try{const words={};for(const [kind,w] of workers)words[kind]=await w.stop();if(!liveFailed)showFinal(words)}
+        try{const words={};for(const [kind,w] of workers)words[kind]=await w.stop();if(!liveFailed)showFinal(words,'live')}
         catch(e){liveFailed=true;status('Live transcription incomplete: '+e.message)}
       }
     }
@@ -73,19 +73,33 @@ async function finish(message='Recording stopped.'){
   }finally{closeWorkers();capture=null;locked(false)}
 }
 async function secondPass(){
-  if(busy||!tracks.length)return;permission();locked(true);
+  if(busy||saved||!tracks.length)return;permission();locked(true);
   try{
     const words={};for(const track of tracks){
       status('Running local second pass: '+track.kind+'…');
       const w=new ASRClient();workers.set(track.kind,w);await w.init(captureLanguage,false);
       words[track.kind]=await w.secondPass(track.chunks);w.close();workers.delete(track.kind);
     }
-    if(showFinal(words))status('Second pass complete. Review or download the VTT.');
-    else status('No speech recognized. Check input routing.');
+    if(showFinal(words,'second-pass'))status('Second pass complete. Review or download the VTT.');
+    else status('No speech recognized in second pass. Previous transcript (if any) is unchanged. Check input routing.');
   }finally{closeWorkers();locked(false)}
+}
+function localDate(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+async function saveMeeting(){
+  if(busy||saved||!finalVTT)return;permission();const title=$('meeting-title').value.trim();if(!title)throw Error('Enter a meeting title before saving.');
+  if(!confirm('Save this ASR transcript locally and extract candidate knowledge?'))return;
+  const durationMs=Math.max(1,Math.min(3600000,Math.round(Math.max(...tracks.map(t=>t.samples))/16)));
+  const payload={title,date:localDate(),transcript:finalVTT,sourceFormat:'vtt',sourceName:'workbrain-recording.vtt',consent:true,recording:{provider:'tinyasr',language:captureLanguage,pass:finalPass,durationMs,sources:tracks.map(t=>t.kind),recordingConsent:true,initialLiveTranscript:finalPass==='second-pass'?initialLiveVTT||null:null}};
+  locked(true);status('Saving transcript and processing knowledge locally…');
+  try{
+    const res=await fetch('/api/meetings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const result=await res.json();if(!res.ok)throw Error(result.error||'Unable to save meeting.');
+    saved=true;
+    if(!$('keep-audio').checked){tracks=[];$('downloads').replaceChildren();for(const url of urls)URL.revokeObjectURL(url);urls=[]}
+    status('Meeting saved. Open Meetings to review knowledge.'+($('keep-audio').checked?' Temporary audio remains in this tab.':' Temporary audio discarded.'));
+  }finally{locked(false)}
 }
 function action(id,fn){$(id).addEventListener('click',()=>Promise.resolve().then(fn).catch(e=>status(e.message||'Audio operation failed.')))}
 action('discover',devices);action('test',()=>start(true));action('start',()=>start(false));action('stop',()=>finish());action('discard',()=>{reset();status('Audio and session transcript discarded.')});
-action('second-pass',secondPass);action('download-vtt',()=>{if(finalVTT)download(new Blob([finalVTT],{type:'text/vtt'}),'workbrain-transcript.vtt')});
-window.addEventListener('beforeunload',e=>{if(busy||tracks.length){e.preventDefault();e.returnValue=''}});
+action('second-pass',secondPass);action('save-meeting',saveMeeting);action('download-vtt',()=>{if(finalVTT)download(new Blob([finalVTT],{type:'text/vtt'}),'workbrain-transcript.vtt')});
+window.addEventListener('beforeunload',e=>{if(busy||tracks.length||(!saved&&finalVTT)){e.preventDefault();e.returnValue=''}});
 window.addEventListener('pagehide',()=>{capture?.close();reset()});

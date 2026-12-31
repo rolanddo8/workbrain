@@ -7,7 +7,16 @@ export function importMetadata(input,now=new Date().toISOString()){
   if(!['text','vtt','srt'].includes(format))fail(400,'Unsupported transcript format');
   const sourceName=input.sourceName??null;
   if(sourceName!==null&&(typeof sourceName!=='string'||sourceName.length>200||!sourceName.trim()||/[\\/\u0000-\u001f]/.test(sourceName)))fail(400,'Invalid source filename');
-  return {sourceFormat:format,sourceName,consent:{state:'confirmed',at:now,scope:'local-transcript-processing'}};
+  const recording=input.recording;
+  let details=null;
+  if(recording!==undefined){
+    if(format!=='vtt'||recording?.recordingConsent!==true||recording.provider!=='tinyasr'||!['en','vi'].includes(recording.language)||!['live','second-pass'].includes(recording.pass)||!Number.isInteger(recording.durationMs)||recording.durationMs<1||recording.durationMs>3600000||!Array.isArray(recording.sources)||recording.sources.length<1||recording.sources.length>2||new Set(recording.sources).size!==recording.sources.length||recording.sources.some(s=>!['system','microphone'].includes(s)))fail(400,'Invalid recording provenance or missing recording authorization');
+    const initial=recording.initialLiveTranscript??null;
+    if(initial!==null&&(recording.pass!=='second-pass'||typeof initial!=='string'||initial.length>1_000_000||!transcriptLines(initial,'vtt').length))fail(400,'Invalid original live transcript');
+    // The selected ASR pass is primary evidence; earlier live transcript is kept separately and is not searched.
+    details={provider:'tinyasr',language:recording.language,pass:recording.pass,durationMs:recording.durationMs,sources:[...recording.sources],recordingConsent:true,initialLiveTranscript:initial,attribution:'audio-source-only',audioRetainedByServer:false};
+  }
+  return {sourceFormat:format,sourceName,consent:{state:'confirmed',at:now,scope:details?'local-recording-and-transcript-processing':'local-transcript-processing'},...(details?{recording:details}:{})};
 }
 export function consentConfirmed(meeting){return meeting.consent?.state==='confirmed';}
 export function confirmConsent(meeting,input,now=new Date().toISOString()){

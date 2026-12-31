@@ -82,7 +82,7 @@ The local engine is a replaceable boundary for future semantic retrieval and app
 
 ## Human review and temporal knowledge (v0.2)
 
-Each derived claim includes a stable ID tied to the meeting, classification, text and exact source span (UTF-16 offsets, end exclusive). The review object tracks state, optimistic version, effective dates, relationships, and append-only review events. It never replaces the extracted status or transcript. Legacy records are migrated locally at startup; ambiguous legacy spans cannot be verified. Reprocessing preserves unchanged review records and archives claims that disappear. Review history is retained in the export (currently schema version 3).
+Each derived claim includes a stable ID tied to the meeting, classification, text and exact source span (UTF-16 offsets, end exclusive). The review object tracks state, optimistic version, effective dates, relationships, and append-only review events. It never replaces the extracted status or transcript. Legacy records are migrated locally at startup; ambiguous legacy spans cannot be verified. Reprocessing preserves unchanged review records and archives claims that disappear. Review history is retained in the export (currently schema version 4).
 
 | Method | Path | Contract |
 |---|---|---|
@@ -123,7 +123,7 @@ Reference storage does not call GitHub/Jira, and no external credentials are con
 
 ## Meeting workflow (v0.6)
 
-`meeting.mjs` validates explicit consent, source format and filename, parses recognized plain-text speaker/timing prefixes and WebVTT/SRT cues, and updates independent versioned action tracking. The browser reads a selected UTF-8 file locally and sends decoded source text without changing file line endings. Original source is immutable after import. Cue metadata is not interpreted as executable markup; evidence offsets remain UTF-16 indexes in raw text, and speaker/time attribution is best-effort, never inferred when missing. Raw retrieval excerpts may include cue markup as source evidence. No speech-to-text or recording is performed.
+`meeting.mjs` validates explicit consent, source format and filename, parses recognized plain-text speaker/timing prefixes and WebVTT/SRT cues, and updates independent versioned action tracking. The browser reads a selected UTF-8 file locally and sends decoded source text without changing file line endings. Original source is immutable after import. Cue metadata is not interpreted as executable markup; evidence offsets remain UTF-16 indexes in raw text, and speaker/time attribution is best-effort, never inferred when missing. Raw retrieval excerpts may include cue markup as source evidence. The manual import route does not perform speech-to-text or recording.
 
 | Method | Path | Contract |
 |---|---|---|
@@ -131,7 +131,7 @@ Reference storage does not call GitHub/Jira, and no external credentials are con
 | POST | `/api/meetings/:id/consent` | `{consent:true}`; confirms an existing legacy meeting |
 | PUT | `/api/meetings/:id/actions/:claimId/tracking` | `{version,state,assignee,dueDate,note}` with state untracked/open/in_progress/done/cancelled |
 
-Legacy imports without attestation remain visible locally, but are filtered out from both search and model processing until consent is confirmed. Export schema version 3 contains consent, reference and tracking metadata. Action tracking is independent of extracted status/review and has optimistic version checks and history. Unchanged claim IDs retain tracking through reprocessing; disappeared claims remain archived. The dashboard displays local-calendar due/overdue tracked actions; no notifications are sent outside WorkBrain. The consent record is user-attested, not independent legal proof.
+Legacy imports without attestation remain visible locally, but are filtered out from both search and model processing until consent is confirmed. Export (currently schema version 4) contains consent, reference and tracking metadata. Action tracking is independent of extracted status/review and has optimistic version checks and history. Unchanged claim IDs retain tracking through reprocessing; disappeared claims remain archived. The dashboard displays local-calendar due/overdue tracked actions; no notifications are sent outside WorkBrain. The consent record is user-attested, not independent legal proof.
 
 ## Future phases
 
@@ -157,3 +157,18 @@ Separate /recorder page uses Web Audio and getUserMedia only after explicit cons
 ## TinyASR integration (v0.8)
 
 The app uses a fixed upstream single-thread WASM ABI (c2e03f26442ab2e4b9e14c3919a85eede2f86d84) and pinned model assets (444b8ff30da9237f4b0e9532bf483d158dde40cb), installed explicitly outside the code repository. `asr-worker.js` wraps the TinyASR session/file C functions and passes PCM samples entirely inside the local browser. Each input has an independent Worker and word buffer (commit, replace, partial events); no model code executes on the WorkBrain server. `asr.js` bounds pending calls, validates timestamps and joins final words into source-labelled VTT cues. A second-pass file decoder processes chunks of retained 16-bit samples with bounded message sizes. Live failure leaves audio available, and invalid results do not masquerade as a successful transcript. Only fixed local model asset paths are served; the recorder and worker allow WASM under their CSP. No cloud fallback or speaker identity inference.
+
+
+## Recorded meeting pipeline (v0.9)
+
+Recorder POSTs only the selected VTT pass and metadata to `/api/meetings`, never PCM. The optional initial live VTT remains separate from the selected second-pass source and is not indexed. Server validates explicit consent, source labels and cue duration, and runs the existing engine and optional local AI. Export schema 4 includes the recording provenance and annotations. Timing is approximate relative to recording start; system/microphone are not identity claims.
+
+`corrections.mjs` suggests contextual near-matches, permits a manual unique exact utterance span to be mapped to a glossary entity, and records independently versioned review events. No source text is changed, and accepted annotations appear only in non-verified retrieval, never as verified technical claims. Reprocessing preserves existing annotations and adds new candidates. The annotation limit is 100 per recording.
+
+| Method | Path | Contract |
+|---|---|---|
+| POST | `/api/meetings` | Optional `recording:{provider:'tinyasr',language:'en'|'vi',pass:'live'|'second-pass',durationMs,sources,recordingConsent:true,initialLiveTranscript?}` with VTT and explicit transcript consent |
+| POST | `/api/meetings/:id/corrections` | `{revision,quote,entityId}` unique exact utterance |
+| PUT | `/api/meetings/:id/corrections/:id` | `{version,state:'pending'|'accepted'|'rejected'}` |
+
+The browser discards retained audio upon successful save unless the user explicitly keeps it in the tab. Failed requests preserve audio. No automatic speech identity recognition, meeting auto-join, platform-specific recording, or cloud fallback.

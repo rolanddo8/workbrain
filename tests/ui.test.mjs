@@ -35,3 +35,9 @@ test('UI rendering smoke: model, hybrid mode and developer settings disclaimers'
   ui.run("current='settings';system={contextEnabled:true};render()");
   assert.match(ui.get('#app').innerHTML,/Read-only context API enabled/);
 });
+
+test('recorded meeting UI distinguishes source labels and reviewable annotations from raw transcript',()=>{
+  const ui=fixture();ui.run(`state={entities:[{id:'x',name:'Example <service>'}],meetings:[{id:'r',title:'Recording',date:'2026-01-01',revision:1,transcript:'Raw transcript',recording:{language:'en',pass:'second-pass',sources:['system','microphone'],initialLiveTranscript:'<original live>'},corrections:[{id:'c',quote:'<heard>',entityName:'Example <service>',state:'pending',version:0,origin:'suggested'}]}]};viewMeeting('r')`);
+  const html=ui.get('#modal').innerHTML;
+  assert.match(html,/source labels only, not speaker identities/);assert.match(html,/&lt;original live&gt;/);assert.match(html,/&lt;heard&gt;/);assert.match(html,/data-action="review-term"/);assert.match(html,/id="correction-form"/);
+});

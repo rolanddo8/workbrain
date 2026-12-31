@@ -5,6 +5,7 @@ import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { importMetadata, consentConfirmed, confirmConsent, transcriptLines, updateActionTracking } from './meeting.mjs';
+import { suggestCorrections,addCorrection,reviewCorrection } from './corrections.mjs';
 import { checkToken, tokenConfigured, updateReferences, readDeveloperContext } from './developer.mjs';
 import { createOllamaChat, generateSummary, generateAnswer } from './llm.mjs';
 import { HybridRetriever, createOllamaEmbedder } from './semantic.mjs';
@@ -108,7 +109,7 @@ const server=http.createServer(async(req,res)=>{
     if(method==='GET'&&p==='/api/state')return json(res,200,allState());
     if(method==='GET'&&p==='/api/status')return json(res,200,{mode:localAI?'local-model-configured':'heuristic',model:localAI?model:null,storage:'SQLite',network:'loopback only',retrievalMode:embed?'hybrid-configured':'lexical',embeddingModel:embeddingModel||null,storeModelSummary,chatConfigured:localAI,contextEnabled,contextAllowUnreviewed:allowUnreviewed});
     if(method==='GET'&&p==='/api/export'){
-      res.setHeader('Content-Disposition','attachment; filename="workbrain-export.json"');return json(res,200,{...allState(),exportedAt:new Date().toISOString(),schemaVersion:3});
+      res.setHeader('Content-Disposition','attachment; filename="workbrain-export.json"');return json(res,200,{...allState(),exportedAt:new Date().toISOString(),schemaVersion:4});
     }
     if(p==='/api/context/search'||p==='/api/context/audit'){
       const operation=p.endsWith('search')?'search':'audit';
@@ -139,8 +140,19 @@ const server=http.createServer(async(req,res)=>{
       const m={...metadata,id:randomUUID(),title:str(x.title,'Title',200),date:str(x.date,'Date',32),transcript:(str(x.transcript,'Transcript',1_000_000),x.transcript),createdAt:new Date().toISOString()};
       if(!/^\d{4}-\d{2}-\d{2}$/.test(m.date)||Number.isNaN(Date.parse(m.date))||new Date(m.date).toISOString().slice(0,10)!==m.date)error(400,'Date must be YYYY-MM-DD');
       if(m.sourceFormat!=='text'&&!transcriptLines(m.transcript,m.sourceFormat).length)error(400,'No valid timed cues found in transcript');
-      const item=enrichMeeting({...m,...await analyze(m,list('entities'))});
+      if(m.recording){
+        const permitted=new Set(m.recording.sources.map(s=>s==='system'?'System audio':'Microphone'));
+        const validCues=raw=>transcriptLines(raw,'vtt').every(l=>permitted.has(l.speaker)&&l.startMs!==null&&l.endMs!==null&&l.endMs<=m.recording.durationMs+1000);
+        if(!validCues(m.transcript)||(m.recording.initialLiveTranscript&&!validCues(m.recording.initialLiveTranscript)))error(400,'Recording cues must match selected audio sources and duration');
+      }
+      const entities=list('entities');const item=enrichMeeting({...m,...await analyze(m,entities),corrections:suggestCorrections(m,entities)});
       upsert('meetings',item);retriever.clear();return json(res,201,item);
+    }
+    const correctionRoute=p.match(/^\/api\/meetings\/([^/]+)\/corrections(?:\/([^/]+))?$/);
+    if(correctionRoute&&((method==='POST'&&!correctionRoute[2])||(method==='PUT'&&correctionRoute[2]))){
+      const input=await body(req),m=get('meetings',correctionRoute[1]);if(!m)error(404,'Meeting not found');if(!consentConfirmed(m))error(403,'Confirm authorization first');
+      const updated=method==='POST'?addCorrection(m,input,list('entities')):reviewCorrection(m,correctionRoute[2],input);
+      upsert('meetings',updated);retriever.clear();return json(res,200,updated);
     }
     const consentRoute=p.match(/^\/api\/meetings\/([^/]+)\/consent$/);
     if(consentRoute&&method==='POST'){
@@ -171,7 +183,7 @@ const server=http.createServer(async(req,res)=>{
     if(meetRoute&&(method==='DELETE'||method==='POST')){
       const id=meetRoute[1],m=get('meetings',id);if(!m)error(404,'Meeting not found');
       if(method==='DELETE'&&!meetRoute[2]){remove('meetings',id);retriever.clear();return json(res,200,{ok:true})}
-      if(method==='POST'&&meetRoute[2]){if(!consentConfirmed(m))error(403,'Confirm transcript authorization before reprocessing');const analysis=await analyze(m,list('entities'));const latest=get('meetings',id);if(!latest||latest.revision!==m.revision)error(409,'Meeting changed; retry reprocessing');const updated={...enrichMeeting({...m,...analysis},m),revision:m.revision+1,updatedAt:new Date().toISOString()};upsert('meetings',updated);retriever.clear();return json(res,200,updated)}
+      if(method==='POST'&&meetRoute[2]){if(!consentConfirmed(m))error(403,'Confirm transcript authorization before reprocessing');const analysis=await analyze(m,list('entities'));const latest=get('meetings',id);if(!latest||latest.revision!==m.revision)error(409,'Meeting changed; retry reprocessing');const updated={...enrichMeeting({...m,...analysis,corrections:suggestCorrections(m,list('entities'))},m),revision:m.revision+1,updatedAt:new Date().toISOString()};upsert('meetings',updated);retriever.clear();return json(res,200,updated)}
     }
     if(method==='POST'&&p==='/api/ask'){
       const {query:q,verifiedOnly=false,asOf=null,lexicalOnly=false,generate=true}=await body(req);const query=str(q,'Question',3000);

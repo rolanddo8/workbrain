@@ -142,6 +142,11 @@ function meetingFacts(meeting) {
     if(end===raw.length)break;
     start=end-100;
   }
+  // Accepted term annotations enhance retrieval but never rewrite transcripts or verify claims.
+  for(const c of meeting.corrections||[]){
+    if(c.state!=='accepted'||raw.slice(c.start,c.end)!==c.quote)continue;
+    append('term-annotation',{text:`Human-confirmed term annotation: “${c.quote}” → “${c.entityName}”. The original transcript is unchanged; this is not a verified technical claim.`,sourceQuote:c.quote,status:'term-confirmed',evidence:c.evidence});
+  }
   return out;
 }
 export function rankCandidates({query = '', meetings = [], entities = seedEntities, verifiedOnly=false, asOf=null, includeUnmatched=false} = {}) {

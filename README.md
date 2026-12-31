@@ -60,7 +60,7 @@ In Ask, select **Verified only** to exclude raw and unreviewed excerpts and limi
 
 - Local SQLite persistence, a glossary of entities and aliases, meeting ingestion, extracted knowledge and searchable source context.
 - Local, deterministic heuristic extraction and keyword retrieval are the default. They work offline, with no AI network calls.
-- No recording, speech-to-text, cloud generative chat, live Jira/Git/Teams integration, vector database, permission integration, automated approval of technical decisions or code changes in this MVP.
+- No cloud generative chat, live Jira/Git/Teams integration, persistent vector database, permission integration, automated approval of technical decisions or code changes. Local audio capture and optional speech recognition are described below.
 - By default, natural-language answers are limited to retrieving and assembling local evidence. Extraction and relevance ranking can miss context or misinterpret language. Always verify the original transcript.
 - A correction to a glossary alias is not a correction to an original transcript. The raw transcript is source evidence.
 
@@ -192,3 +192,12 @@ Alternatively manually place a compatible upstream `tinyasr.wasm`, `silero_vad.o
 In Record meeting, choose TinyASR and language. The app loads the local model before opening inputs; missing assets fail visibly. Start recording, see provisional live text, Stop to finalize, then optionally run the full-context second pass over the retained audio. Download a timestamped VTT and/or each WAV. Both tracks use approximate recording-relative timestamps and source labels, not individual speaker identification. Browser memory is bounded by the recording time and streaming backlog. Record audio only is available if the model cannot be installed. Live transcription errors retain audio and allow retry using the second pass.
 
 Actual model inference, the setup script's external downloads/build, and real macOS audio routing were not exercised in the Linux test environment. Automated tests verify the worker protocol with fixtures, local HTTP asset paths, timestamp conversion, and fallback controls. Test with synthetic speech before real use. No ASR accuracy or real-device performance is guaranteed.
+
+
+## Recorded meeting processing (v0.9)
+
+After recording, inspect the final transcript (or run the optional second pass). Enter a meeting title and select **Save transcript & process meeting**. WorkBrain stores the selected pass as immutable original VTT, the optional earlier live transcript separately (not indexed), the ASR provider/language/pass, duration, source labels and your authorization attestation. It then runs the existing extraction and optional local Ollama summary pipeline. By default it discards temporary audio from the recorder after successful save; opt in to keep it in the tab for manual WAV download. No audio file is sent to the backend. Failed transcription/save retains the audio for retry or export.
+
+In meeting detail, review glossary term annotations. A small contextual rule set suggests common speech errors (e.g. a fictional demo might render BOS as "boss"). You can also enter a unique exact spoken excerpt and select an existing glossary entity. Accept/reject annotations separately from technical-claim review. Accepted terms enhance normal search as labelled term annotations, not verified technical claims or rewritten source. A correction can be wrong; review the original audio if retained. Individual remote speakers are not identified; only system audio versus microphone is distinguished. Capture consent is self-attested, not a substitute for workplace approval.
+
+JSON export is now schema 4, adding recording metadata and term annotations; it remains sensitive because it contains raw transcripts, including saved earlier ASR passes.

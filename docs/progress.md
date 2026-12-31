@@ -15,3 +15,4 @@ External provider/model availability and employer consent must be verified befor
 |---|---|---|
 | v0.7 — dual-source recording | Implemented | 36 automated tests; device selection, WAV, lifecycle, local-only capture; actual Mac audio devices pending |
 | v0.8 — TinyASR local integration | Implemented adapter | 40 automated tests, real upstream runtime/model build and Mac acceptance pending |
+| v0.9 — recorder to knowledge workflow | Implemented local scope | 45 automated tests; save/restart/export, source provenance, annotation review, default audio discard UI; real Mac and ASR acceptance pending |

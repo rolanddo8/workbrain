@@ -299,3 +299,23 @@ test('recorder routes and local TinyASR asset allowlist are served without enabl
     assert.equal((await server.request('/asr-assets/tinyasr.wasm','GET',undefined,{Origin:'https://untrusted.example'})).status,403);
   }finally{if(server)await server.stop();await rm(dir,{recursive:true,force:true})}
 });
+
+test('recorded transcript ingestion preserves ASR passes, source attribution and term review across restart',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'workbrain-recorded-'));let server;
+  try{
+    server=await startServer(dir);
+    const raw='WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nSystem audio: The boss service handles requests.\n\n00:00:05.000 --> 00:00:07.000\nMicrophone: I will review the test.\n';
+    const initial=raw.replace('handles','processes');
+    const payload={title:'Synthetic recording',date:'2026-01-01',transcript:raw,sourceFormat:'vtt',consent:true,recording:{provider:'tinyasr',language:'en',pass:'second-pass',durationMs:8000,sources:['system','microphone'],recordingConsent:true,initialLiveTranscript:initial}};
+    const denied=await server.request('/api/meetings','POST',{...payload,recording:{...payload.recording,recordingConsent:false}});assert.equal(denied.status,400);
+    const badSource=await server.request('/api/meetings','POST',{...payload,recording:{...payload.recording,sources:['system']}});assert.equal(badSource.status,400);
+    const created=await server.request('/api/meetings','POST',payload);assert.equal(created.status,201);const m=created.data;
+    assert.equal(m.transcript,raw);assert.equal(m.recording.initialLiveTranscript,initial);assert.equal(m.recording.audioRetainedByServer,false);
+    assert.ok(m.actions.some(a=>a.evidence.speaker==='Microphone'));assert.equal(m.corrections[0].quote,'boss');
+    const reviewed=await server.request('/api/meetings/'+m.id+'/corrections/'+m.corrections[0].id,'PUT',{version:0,state:'accepted'});assert.equal(reviewed.status,200);
+    const manual=await server.request('/api/meetings/'+m.id+'/corrections','POST',{revision:reviewed.data.revision,quote:'review the test',entityId:'bf'});assert.equal(manual.status,200);
+    const reprocessed=await server.request('/api/meetings/'+m.id+'/reprocess','POST',{});assert.equal(reprocessed.status,200);assert.equal(reprocessed.data.corrections.length,2);assert.equal(reprocessed.data.corrections[0].state,'accepted');
+    await server.stop();server=await startServer(dir);
+    const exported=await server.request('/api/export');assert.equal(exported.data.schemaVersion,4);const saved=exported.data.meetings[0];assert.equal(saved.transcript,raw);assert.equal(saved.recording.initialLiveTranscript,initial);assert.equal(saved.corrections[0].state,'accepted');
+  }finally{if(server)await server.stop();await rm(dir,{recursive:true,force:true})}
+});

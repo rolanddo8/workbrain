@@ -23,3 +23,14 @@ test('capture uses independent input devices and releases streams on stop or fai
   assert.deepEqual(requested,['a','b']);assert.deepEqual(stopped,['a','b']);assert.equal(tracks[0].samples,2);assert.equal(tracks[1].samples,0);
   const f=new CaptureSession({media,Audio,Node});await assert.rejects(f.open([{kind:'system',id:'a'},{kind:'microphone',id:'fail'}]),/denied/);assert.equal(stopped.at(-1),'a');
 });
+
+test('AudioWorklet mixes to mono, emits PCM only when active, flushes on stop and does not monitor audio',async()=>{
+  const {readFileSync}=await import('node:fs');const vm=await import('node:vm');
+  let Constructor;const messages=[];
+  class Processor{constructor(){this.port={postMessage:m=>messages.push(m)}}}
+  vm.runInNewContext(readFileSync(new URL('../public/pcm-worklet.js',import.meta.url),'utf8'),{AudioWorkletProcessor:Processor,registerProcessor:(_,c)=>{Constructor=c},Float32Array});
+  const p=new Constructor(),left=Float32Array.of(.4,.8),right=Float32Array.of(.2,-.4),output=Float32Array.of(1,1);
+  p.process([[left,right]],[[output]]);assert.equal(messages.length,0);assert.deepEqual([...output],[0,0]);
+  p.port.onmessage({data:'start'});p.process([[left,right]],[[output]]);p.port.onmessage({data:'stop'});
+  assert.equal(messages[0].type,'pcm');assert.ok(Math.abs(messages[0].samples[0]-.3)<1e-6);assert.ok(Math.abs(messages[0].samples[1]-.2)<1e-6);assert.equal(messages[1].type,'stopped');
+});
