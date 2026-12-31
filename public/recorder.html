@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Meeting recorder — WorkBrain</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/recorder.css"></head>
+<body><main class="record-shell">
+<header class="record-head"><a href="/">← WorkBrain</a><span class="pill"><span class="local-dot"></span>Local only</span></header>
+<h1>Meeting recorder</h1><p class="muted">Capture authorized meeting audio via BlackHole and your microphone. Audio stays in this local browser session unless you download it.</p>
+<section class="card record-card">
+<label>Meeting title<input id="meeting-title" maxlength="200" placeholder="Meeting title"></label>
+<label><input id="consent" type="checkbox"> I have permission to record and process this meeting, including all selected audio sources.</label>
+<button id="discover" class="secondary">Allow access &amp; list audio devices</button>
+<div class="record-grid">
+<label>System audio<select id="system-device"><option value="">Disabled</option></select></label>
+<label>Microphone<select id="mic-device"><option value="">Disabled</option></select></label>
+</div>
+<p class="hint">Choose BlackHole for system audio and a separate physical microphone if you want to capture your own voice. Configure a Multi-Output Device in Audio MIDI Setup to keep hearing the meeting. BlackHole captures all routed sound, not just meeting participants.</p>
+<div class="record-grid"><button id="test" class="secondary">Test selected inputs</button><button id="start" class="primary">Start recording</button><button id="stop" class="secondary" disabled>Stop</button><button id="discard" class="secondary" disabled>Discard audio</button></div>
+<div class="record-indicator"><strong id="timer">00:00:00</strong><span id="status" role="status" aria-live="polite">Idle</span></div>
+<div id="levels"></div><div id="downloads"></div>
+<p class="hint">Maximum 60 minutes per recording. Keep this tab open; closing or reloading it discards unsaved audio. No background recording.</p>
+</section>
+<section class="card record-card"><h2>Next steps</h2><p>Download WAV tracks if you need to keep them. For now, use a locally approved transcription tool and import the resulting transcript in WorkBrain.</p><a href="/#meetings">Open meetings</a></section>
+</main><script type="module" src="/recorder.js"></script></body></html>

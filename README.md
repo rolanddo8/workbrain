@@ -164,3 +164,11 @@ The tests expect a supported Node.js version and use synthetic transcripts only.
 For a manual end-to-end check on your own device, see [Acceptance testing](docs/testing.md). See [Development progress](docs/progress.md) for milestone status.
 
 See [Architecture](docs/architecture.md) for more about the data flow and extension roadmap. See [AGENTS.md](AGENTS.md) for project conventions.
+
+## Meeting Recorder (v0.7)
+
+Open **Record meeting** from the workspace. First confirm authorization, then allow audio input access and select BlackHole for system audio and optionally a separate microphone. The 5-second input test shows levels and retains no audio. On macOS, create a Multi-Output Device in Audio MIDI Setup containing your headphones and BlackHole, enable appropriate drift correction and select it as sound output. Keep headphones on to avoid feedback. See [BlackHole setup](https://github.com/ExistentialAudio/BlackHole/wiki/Getting-Started:-Creating-a-Multi-Output-Device).
+
+Recorder captures 16 kHz mono PCM separately for each selected device, using AudioWorklet without playback. Audio is held in browser memory for up to 60 minutes, can be downloaded as WAV or discarded, and is not uploaded or stored by the server. Closing/reloading the tab loses unsaved recording. The browser must support microphone permission and AudioWorklet on localhost. No device permission is requested before explicit consent. BlackHole can capture unrelated system audio; avoid notifications and other audio sources during authorized recording. Device permission and real Mac audio routing require user acceptance testing.
+
+This milestone does not yet integrate transcription. Use your approved local transcription tool and import the transcript into WorkBrain.

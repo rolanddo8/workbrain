@@ -86,8 +86,8 @@ function fallbackAnswer(sources,query){
   const evidence=sources.slice(0,6).map((s,i)=>`[${i+1}] ${s.title}${s.date?' ('+s.date+')':''}${s.status?' ['+s.status+']':''} ${s.reviewState?'('+s.reviewState+')':'(unreviewed source)'}: ${s.text}`).join('\n\n');
   return `Relevant saved context for “${query}”:\n\n${evidence}\n\nUse these sources to verify the current decision and identify open questions. This local retrieval mode does not generate new AI reasoning. Enable an optional local model for grounded brainstorming and code suggestions.`;
 }
-const routes={'/':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js'};
-const mime={'index.html':'text/html; charset=utf-8','style.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8'};
+const routes={'/':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/recorder':'recorder.html','/recorder.css':'recorder.css','/recorder.js':'recorder.js','/capture.js':'capture.js','/pcm-worklet.js':'pcm-worklet.js'};
+const mime={'index.html':'text/html; charset=utf-8','style.css':'text/css; charset=utf-8','app.js':'text/javascript; charset=utf-8','recorder.html':'text/html; charset=utf-8','recorder.css':'text/css; charset=utf-8','recorder.js':'text/javascript; charset=utf-8','capture.js':'text/javascript; charset=utf-8','pcm-worklet.js':'text/javascript; charset=utf-8'};
 const server=http.createServer(async(req,res)=>{
   try {
     const u=new URL(req.url,'http://localhost'),p=u.pathname,method=req.method;

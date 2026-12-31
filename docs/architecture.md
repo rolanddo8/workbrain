@@ -148,3 +148,7 @@ Legacy imports without attestation remain visible locally, but are filtered out 
 - Treat transcripts as untrusted text; browser output must escape it. It must never become executable code or instructions to a future model.
 - Respect employer confidentiality, consent, and retention rules. Local storage does not override organisational policy.
 - For deployments beyond a personal workstation, first design authentication, authorization, transport encryption, access logging, storage encryption, backup and restore, and data deletion procedures.
+
+## Local recorder (v0.7)
+
+Separate /recorder page uses Web Audio and getUserMedia only after explicit consent. Input device IDs are selected in the browser, never sent to the server. The 16 kHz mono AudioWorklet emits 200 ms sample blocks; independent tracks contain aligned approximate recording-relative audio. WAV download uses 16-bit PCM; memory-only tracks are bounded to 60 minutes. Test mode discards samples. No live transcription yet. Real macOS browser/audio-device acceptance tests remain required.

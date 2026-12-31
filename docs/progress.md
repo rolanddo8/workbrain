@@ -10,3 +10,7 @@
 | Phase 5 v0.6 — meeting workflow | Implemented local scope | 33 automated tests across all phases; consent-gated imports, caption provenance, action persistence, dashboard and UI rendering smoke. Real browser/editor/model validation pending |
 
 External provider/model availability and employer consent must be verified before processing real work material.
+
+| Recorder milestone | Status | Verification |
+|---|---|---|
+| v0.7 — dual-source recording | Implemented | 36 automated tests; device selection, WAV, lifecycle, local-only capture; actual Mac audio devices pending |
