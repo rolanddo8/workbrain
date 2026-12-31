@@ -1,3 +1,4 @@
+import { currentClaimIds } from './review.mjs';
 // Local, deterministic baseline. It does not send data to any external service.
 export const seedEntities = [
   { id: 'bos', name: 'Booking Orchestration System', aliases: ['BOS', 'Booking Orchestration'], type: 'system', description: 'User-provided expansion; verify technical details against internal sources.' },
@@ -68,25 +69,31 @@ function uniqueItems(items) {
 }
 export function processTranscript({ title = '', date = '', transcript = '' } = {}, entities = seedEntities) {
   // All extracted claims are source excerpts; no fabricated facts or participants.
-  const segments = segmentsOf(transcript);
+  const raw=String(transcript??'');
+  const segments=[...raw.matchAll(/[^\r\n]+/g)].flatMap(line=>{
+    const matches=[...line[0].matchAll(/.+?(?:[.!?](?=\s+[\p{Lu}\d])|$)/gu)];
+    return matches.map(m=>{const trimmed=m[0].trim();const start=line.index+m.index+m[0].indexOf(trimmed);return {text:trimmed.replace(/\s+/g,' '),start,end:start+trimmed.length};}).filter(x=>x.text);
+  });
   const mentions = matchingEntities(`${title}\n${transcript}`, entities).map(e => e.id);
   const decisions = [], actions = [], knowledge = [], ranked = [];
   for (let index = 0; index < segments.length; index++) {
-    const sourceQuote = quote(segments[index]);
-    const text = statement(segments[index]);
-    const item = status => ({ text: text.slice(0, 950), sourceQuote, status });
+    const segment=segments[index];
+    const evidence={start:segment.start,end:Math.min(segment.end,segment.start+1200)};
+    const sourceQuote=raw.slice(evidence.start,evidence.end);
+    const text = statement(segment.text);
+    const item = status => ({ text: text.slice(0, 950), sourceQuote, evidence, status });
     if (!text) continue;
     const entitiesHere = matchingEntities(text, entities);
     const isQuestion = QUESTION.test(text);
     const rejected = /\b(?:not(?: yet)? (?:agreed?|approved?|decided?|confirmed?)|no decision|(?:haven't|hasn't|didn't|don’t|don't|doesn't|wasn't|weren't) (?:yet )?(?:agree[d]?|approve[d]?|decide[d]?|confirm(?:ed)?)|never (?:agreed|approved|decided)|(?:might|may|could|should) (?:have )?(?:agreed|agree|approve|decide)|(?:if|whether) (?:we|they|the team) (?:have )?(?:agreed|approved|decided))\b/i.test(text);
-    const accepted = !isQuestion && !rejected && (DECISION_ACCEPTED.test(text) || /^\s*(?:final decision|approved decision|accepted decision):/i.test(segments[index]));
-    const proposed = !isQuestion && !accepted && (DECISION_PROPOSED.test(text) || /^\s*(?:proposal|proposed decision|decision):/i.test(segments[index]));
-    const action = ACTION.test(text) || /^\s*(?:action(?: item)?|todo|follow[ -]?up):/i.test(segments[index]) || /^\s*(?:action(?: item)?|todo|follow[ -]?up):/i.test(text);
+    const accepted = !isQuestion && !rejected && (DECISION_ACCEPTED.test(text) || /^\s*(?:final decision|approved decision|accepted decision):/i.test(segment.text));
+    const proposed = !isQuestion && !accepted && (DECISION_PROPOSED.test(text) || /^\s*(?:proposal|proposed decision|decision):/i.test(segment.text));
+    const action = ACTION.test(text) || /^\s*(?:action(?: item)?|todo|follow[ -]?up):/i.test(segment.text) || /^\s*(?:action(?: item)?|todo|follow[ -]?up):/i.test(text);
     if (accepted || proposed) decisions.push(item(statusFor(text, accepted ? DECISION_ACCEPTED : DECISION_PROPOSED)));
     else if ((rejected || isQuestion) && /\b(?:agreed?|approve[d]?|decision|decided?|confirmed?)\b/i.test(text)) decisions.push(item('needs_review'));
     if (action) actions.push(item(statusFor(text, ACTION)));
     if (!isQuestion && FACT.test(text) && !accepted && !proposed) knowledge.push(item('needs_review'));
-    if (!isQuestion) knowledge.push(...spokenSuggestions(text, entities));
+    if (!isQuestion) knowledge.push(...spokenSuggestions(text, entities).map(x=>({...x,sourceQuote,evidence})));
     const weight = 1 + entitiesHere.length * 2 + (accepted ? 4 : proposed ? 3 : 0) + (action ? 2 : 0) + (!isQuestion && FACT.test(text) ? 1 : 0) + (text.length >= 25 && text.length <= 350 ? 1 : 0);
     ranked.push({ text: text.slice(0, 360), weight: isQuestion ? weight * .6 : weight, index });
   }
@@ -113,7 +120,7 @@ function meetingFacts(meeting) {
     const text = typeof value === 'string' ? value : value?.text || value?.summary || '';
     if (!text || !text.trim()) return;
     const source = value?.sourceQuote || sourceQuote || (kind === 'transcript' ? text : null);
-    out.push({ title, text: text.trim().slice(0, 1800), meetingId: id, kind, date, status: value?.status || null, sourceQuote: source ? source.slice(0, 2500) : null, indexText: [text, source].filter(Boolean).join(' ') });
+    out.push({ title, text: text.trim().slice(0, 1800), meetingId: id, kind, date, status: value?.status || null, claimId:value?.id||null, reviewState:value?.review?.state||null, evidence:value?.evidence||null, effectiveFrom:value?.review?.effectiveFrom||null, effectiveTo:value?.review?.effectiveTo||null, sourceQuote: source ? source.slice(0, 2500) : null, indexText: [text, source].filter(Boolean).join(' ') });
   };
   append('summary', p.summary);
   for (const kind of ['knowledge','decisions','actions']) {
@@ -124,15 +131,19 @@ function meetingFacts(meeting) {
   for (let i = 0; i < segments.length; i += 2) append('transcript', segments.slice(i,i+2).join(' '));
   return out;
 }
-export function searchContext({query = '', meetings = [], entities = seedEntities} = {}) {
+export function searchContext({query = '', meetings = [], entities = seedEntities, verifiedOnly=false, asOf=null} = {}) {
   const q = NORMALIZE(query);
   if (!q) return [];
   const linked = matchingEntities(q, entities);
   // A recognized alias contributes once through entityScore rather than once for every word in its full name.
   const matchedAliasTokens = new Set(linked.flatMap(e => termsFor(e).filter(alias => hasAlias(q, alias)).flatMap(tokens)));
   const queryTokens = [...new Set(tokens(q))].filter(t => !matchedAliasTokens.has(t));
-  const candidates = meetings.flatMap(meetingFacts);
-  for (const e of entities) {
+  const active=currentClaimIds(meetings,asOf);
+  const candidates = meetings.filter(m=>!asOf||m.date<=asOf).flatMap(meetingFacts).filter(r=>{
+    if(verifiedOnly)return r.claimId&&active.has(r.claimId);
+    return r.reviewState!=='rejected'&&(r.reviewState!=='verified'||active.has(r.claimId));
+  });
+  for (const e of verifiedOnly?[]:entities) {
     if (matchingEntities(q, [e]).length || (queryTokens.length && queryTokens.some(t => tokens(`${e.name} ${e.description || ''}`).includes(t)))) {
       candidates.push({title: e.name, text: `${e.name}${e.description ? ': '+e.description : ''}${e.aliases?.length ? ' (Aliases: ' + e.aliases.join(', ') + ')' : ''}`, meetingId:null, kind:'entity', date:null, status:e.status || null, sourceQuote:null, indexText: [e.name, e.description, ...(e.aliases || [])].filter(Boolean).join(' ')});
     }
@@ -147,7 +158,7 @@ export function searchContext({query = '', meetings = [], entities = seedEntitie
     const correctionPenalty = /^Possible transcription correction:/i.test(r.text) ? 1.5 : 0;
     const score = Math.max(0,lexical + entityScore + exact - correctionPenalty);
     const structuredEvidence = queryTokens.some(t => wordset.has(t)) || entityScore > 1;
-    return { title:r.title, text:r.text, meetingId:r.meetingId, kind:r.kind, status:r.status, sourceQuote:r.sourceQuote, date:r.date, titleOnly:!structuredEvidence, score:score ? Math.round((score + (structuredEvidence ? kindBonus[r.kind] || 0 : 0))*100)/100 : 0 };
+    return { title:r.title, text:r.text, meetingId:r.meetingId, kind:r.kind, status:r.status, claimId:r.claimId||null, reviewState:r.reviewState||null, evidence:r.evidence||null, effectiveFrom:r.effectiveFrom||null,effectiveTo:r.effectiveTo||null, sourceQuote:r.sourceQuote, date:r.date, titleOnly:!structuredEvidence, score:score ? Math.round((score + (structuredEvidence ? kindBonus[r.kind] || 0 : 0) + (r.reviewState==='verified'?2:0))*100)/100 : 0 };
   }).filter(r => r.score > 0).sort((a,b) => b.score-a.score || a.text.length-b.text.length);
   const selected = [];
   const titleOnlyCount = new Map();

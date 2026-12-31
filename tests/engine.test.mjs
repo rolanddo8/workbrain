@@ -68,3 +68,10 @@ test('negated or conditional agreement is not marked accepted', () => {
     assert.ok(!output.decisions.some(d => d.status === 'accepted'), 'Unconfirmed agreement should not be treated as accepted');
   }
 });
+
+test('exact evidence spans preserve raw whitespace and separate sentences',()=>{
+  const transcript='  Alex: Service uses   queue A. Service stores test IDs.\r\n';
+  const result=processTranscript({transcript},[]);
+  assert.equal(result.knowledge.length,2);
+  for(const c of result.knowledge)assert.equal(transcript.slice(c.evidence.start,c.evidence.end),c.sourceQuote);
+});

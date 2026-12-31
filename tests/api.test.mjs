@@ -139,3 +139,37 @@ test('local API validates input and blocks cross-origin mutation', { timeout: 10
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('review history survives reprocessing and restart; verified-only search respects effective dates and supersession', {timeout:20000}, async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'workbrain-review-'));
+  let server;
+  try{
+    server=await startServer(dir);
+    const first=await server.request('/api/meetings','POST',{title:'Fictional policy',date:'2026-01-01',transcript:'  Alex: Example Service uses   retry policy alpha.\r\n'});
+    const second=await server.request('/api/meetings','POST',{title:'Fictional policy update',date:'2026-02-01',transcript:'Sam: Example Service uses retry policy beta.'});
+    assert.equal(first.status,201);assert.equal(second.status,201);
+    const a=first.data.knowledge[0],b=second.data.knowledge[0];
+    assert.equal(first.data.transcript.slice(a.evidence.start,a.evidence.end),a.sourceQuote);
+    assert.equal(a.review.state,'unreviewed');
+    const path=(m,c)=>'/api/meetings/'+m.id+'/claims/knowledge/'+c.id;
+    const mark=(m,c,extra={})=>server.request(path(m,c),'PUT',{state:'verified',version:0,...extra});
+    assert.equal((await mark(first.data,a,{effectiveFrom:'2026-01-01',note:'Checked source'})).status,200);
+    assert.equal((await mark(first.data,a)).status,409);
+    assert.equal((await mark(second.data,b,{effectiveFrom:'2026-02-01',related:[{type:'supersedes',claimId:a.id}]})).status,200);
+    const query=asOf=>server.request('/api/ask','POST',{query:'retry policy',verifiedOnly:true,asOf});
+    const jan=await query('2026-01-15'),mar=await query('2026-03-01');
+    assert.deepEqual(jan.data.sources.map(x=>x.claimId),[a.id]);
+    assert.deepEqual(mar.data.sources.map(x=>x.claimId),[b.id]);
+    const updated=await server.request('/api/meetings/'+first.data.id+'/reprocess','POST',{});
+    assert.equal(updated.data.knowledge[0].id,a.id);
+    assert.equal(updated.data.knowledge[0].review.history.length,1);
+    assert.equal(updated.data.transcript,first.data.transcript);
+    await server.stop();server=await startServer(dir);
+    assert.deepEqual((await query('2026-03-01')).data.sources.map(x=>x.claimId),[b.id]);
+    const reject=await server.request(path(second.data,b),'PUT',{state:'rejected',version:1,note:'Rejected after review'});
+    assert.equal(reject.status,200);
+    assert.equal(reject.data.knowledge[0].review.history.length,2);
+    assert.deepEqual((await query('2026-03-01')).data.sources.map(x=>x.claimId),[a.id]);
+    assert.equal((await query('bad')).status,400);
+  }finally{if(server)await server.stop();await rm(dir,{recursive:true,force:true})}
+});

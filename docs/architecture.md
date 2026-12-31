@@ -80,9 +80,20 @@ import { seedEntities, processTranscript, searchContext } from "./engine.mjs";
 
 The local engine is a replaceable boundary for future semantic retrieval and approved LLM use. If `OLLAMA_MODEL` is configured, the HTTP server sends a bounded transcript (up to 20,000 characters) and glossary names to the local model for summarization; question answers use the retrieved source set, limited per extract. The original remains untruncated in storage. Failed or empty model responses fall back to deterministic mode. The model is not used to confirm extracted claims, and citations must be verified.
 
-## Future phases (not implemented)
+## Human review and temporal knowledge (v0.2)
 
-1. **Review and temporal knowledge:** persisted human approval, evidence spans, source lineage, versioned facts, status with effective dates, deduplication and conflicting claims.
+Each derived claim includes a stable ID tied to the meeting, classification, text and exact source span (UTF-16 offsets, end exclusive). The review object tracks state, optimistic version, effective dates, relationships, and append-only review events. It never replaces the extracted status or transcript. Legacy records are migrated locally at startup; ambiguous legacy spans cannot be verified. Reprocessing preserves unchanged review records and archives claims that disappear. Review history is retained in export schema version 2.
+
+| Method | Path | Contract |
+|---|---|---|
+| PUT | `/api/meetings/:id/claims/:kind/:claimId` | `{state,version,note,effectiveFrom,effectiveTo,related:[{type,claimId}]}`; kinds: knowledge, decisions, actions; state: unreviewed, verified, rejected |
+| POST | `/api/ask` | Optional `verifiedOnly` boolean and `asOf` YYYY-MM-DD; strict search returns only active verified claims |
+
+Effective end dates are exclusive. Supersession is explicit, does not infer a relationship from conflicting wording, and applies while the superseding claim is active. Duplicate/conflict links are human-entered metadata, not automatic merging or resolution. The UI edits one relationship per claim; the API supports multiple. Review events are local user actions, not a cryptographically tamper-proof audit trail. The as-of filter applies to meeting/effective dates using current review metadata, not historical review state as known on that date.
+
+## Future phases
+
+1. **Review and temporal knowledge (implemented in v0.2):** persisted human review, exact evidence spans, version history, effective dates and explicit duplicate/conflict/supersession links. Automatic conflict inference is intentionally not enabled.
 2. **Semantic retrieval:** embeddings only via a suitable company-approved local or hosted provider; combine exact aliases, keywords, semantic similarity and current-status filtering. Evaluate using synthetic and authorized sources.
 3. **Improve optional local LLM pipeline:** structured schema-validated output, stronger citation validation, prompt-injection defenses, model evaluation, token and retention controls. Keep raw transcripts separate.
 4. **Developer workflow:** read-only knowledge API/MCP, Git and Jira references through authorized connectors, access controls and audits. No automatic code changes from unreviewed knowledge.

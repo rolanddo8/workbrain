@@ -50,6 +50,12 @@ Morgan: The rollout date is still unknown.
 
 Add **BOS — Booking Orchestration System** as an entity if it is not already present, then import the transcript. Ask for "BOS retry policy" and inspect the source.
 
+## Human review and temporal context (v0.2)
+
+Open Knowledge, Decisions, Actions, or a meeting, then choose **Review**. Inspect the exact source excerpt and mark the claim verified, rejected or unreviewed. Human review is separate from the extracted decision/action status; verifying that a proposal was stated does not mean the proposal was implemented. You can add an effective date range, review note and a link to a conflicting, duplicate or superseded claim. A verified superseding claim needs an effective start date. Review history and unchanged claim IDs survive reprocessing and restart; claims no longer extracted are archived in the export.
+
+In Ask, select **Verified only** to exclude raw and unreviewed excerpts and limit results to active verified claims. Choose **As of** to search evidence available from meetings on or before that date and apply the effective date range. When Verified only is off, raw source may still contain statements rejected or superseded during review; treat it as historical evidence, not current truth.
+
 ## What this version does (and does not do)
 
 - Local SQLite persistence, a glossary of entities and aliases, meeting ingestion, extracted knowledge and searchable source context.
