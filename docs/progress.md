@@ -6,7 +6,7 @@
 | Phase 1 v0.2 — review and temporal evidence | Implemented | 10 automated tests; exact evidence, review optimistic concurrency, restart, reprocess, temporal filtering |
 | Phase 2 v0.3 — hybrid semantic retrieval | Implemented | 15 automated tests; fixture-based semantic retrieval, filtering, bounded cache, fallback and Ollama request contract; real model evaluation pending |
 | Phase 3 v0.4 — structured local LLM | Implemented | 20 automated tests; strict JSON/quote checks, synthetic adapter API, fallback, retention controls; real-model evaluation pending |
-| Phase 4 — developer workflow | Pending | Read-only context interface, references, access/audit |
+| Phase 4 v0.5 — developer workflow | Implemented local scope | 26 automated tests; local MCP subprocess, protected read-only context API, structured references, metadata audit; live GitHub/Jira synchronization not configured |
 | Phase 5 — meeting workflow | Pending | Consent, file import, timestamps, action tracking |
 
 External provider/model availability and employer consent must be verified before processing real work material.

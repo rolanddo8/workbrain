@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { checkToken, tokenConfigured, updateReferences, readDeveloperContext } from './developer.mjs';
 import { createOllamaChat, generateSummary, generateAnswer } from './llm.mjs';
 import { HybridRetriever, createOllamaEmbedder } from './semantic.mjs';
 import { enrichMeeting, reviewClaim, validDate } from './review.mjs';
@@ -16,7 +17,8 @@ const db=new DatabaseSync(join(dataDir,'workbrain.sqlite'));
 db.exec(`PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS entities(id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS meetings(id TEXT PRIMARY KEY, payload TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY,value TEXT NOT NULL);`);
+CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS context_audit(id INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT NOT NULL,operation TEXT NOT NULL,outcome TEXT NOT NULL,source_count INTEGER);`);
 const upsert=(table,item)=>db.prepare(`INSERT INTO ${table} (id,payload) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload`).run(item.id,JSON.stringify(item));
 const list=table=>db.prepare(`SELECT payload FROM ${table} ORDER BY rowid DESC`).all().map(x=>JSON.parse(x.payload));
 const get=(table,id)=>{const row=db.prepare(`SELECT payload FROM ${table} WHERE id=?`).get(id);return row?JSON.parse(row.payload):null};
@@ -46,6 +48,13 @@ let embed=null;
 try {if(embeddingModel)embed=createOllamaEmbedder(embeddingModel);} catch{/* report unavailable; never send to unsupported model */}
 const retriever=new HybridRetriever({embed,model:embeddingModel||null});
 
+const contextToken=process.env.WORKBRAIN_CONTEXT_TOKEN||'';
+const contextEnabled=tokenConfigured(contextToken);
+const allowUnreviewed=process.env.WORKBRAIN_ALLOW_UNREVIEWED==='1';
+function audit(operation,outcome,count=null){
+  db.prepare('INSERT INTO context_audit(at,operation,outcome,source_count) VALUES(?,?,?,?)').run(new Date().toISOString(),operation,outcome,count);
+  db.exec('DELETE FROM context_audit WHERE id NOT IN (SELECT id FROM context_audit ORDER BY id DESC LIMIT 500)');
+}
 const json=(res,status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(obj));};
 function error(status,message){throw Object.assign(new Error(message),{status})}
 function str(v,label,max,required=true){if(typeof v!=='string'||(required&&!v.trim())||v.length>max) error(400,`${label}: enter ${required?'1–':'up to '}${max} characters.`);return v.trim()}
@@ -87,9 +96,23 @@ const server=http.createServer(async(req,res)=>{
       return res.end(readFileSync(join(root,'public',routes[p])));
     }
     if(method==='GET'&&p==='/api/state')return json(res,200,allState());
-    if(method==='GET'&&p==='/api/status')return json(res,200,{mode:localAI?'local-model-configured':'heuristic',model:localAI?model:null,storage:'SQLite',network:'loopback only',retrievalMode:embed?'hybrid-configured':'lexical',embeddingModel:embeddingModel||null,storeModelSummary,chatConfigured:localAI});
+    if(method==='GET'&&p==='/api/status')return json(res,200,{mode:localAI?'local-model-configured':'heuristic',model:localAI?model:null,storage:'SQLite',network:'loopback only',retrievalMode:embed?'hybrid-configured':'lexical',embeddingModel:embeddingModel||null,storeModelSummary,chatConfigured:localAI,contextEnabled,contextAllowUnreviewed:allowUnreviewed});
     if(method==='GET'&&p==='/api/export'){
       res.setHeader('Content-Disposition','attachment; filename="workbrain-export.json"');return json(res,200,{...allState(),exportedAt:new Date().toISOString(),schemaVersion:2});
+    }
+    if(p==='/api/context/search'||p==='/api/context/audit'){
+      const operation=p.endsWith('search')?'search':'audit';
+      if(!contextEnabled)error(404,'Developer context API is disabled');
+      if(!checkToken(req.headers.authorization,contextToken)){audit(operation,'denied');error(401,'Invalid developer context token');}
+      if(operation==='search'&&method==='POST'){
+        try{const input=await body(req);const result=readDeveloperContext({state:allState(),input,allowUnreviewed});audit('search','success',result.sources.length);return json(res,200,result);}
+        catch(e){audit('search','rejected');throw e;}
+      }
+      if(operation==='audit'&&method==='GET'){
+        const entries=db.prepare('SELECT at,operation,outcome,source_count AS sourceCount FROM context_audit ORDER BY id DESC LIMIT 100').all();
+        audit('audit','success');return json(res,200,{entries});
+      }
+      error(405,'Method not allowed');
     }
     if(method==='POST'&&p==='/api/entities'){
       const e=entityInput(await body(req),randomUUID());upsert('entities',e);retriever.clear();return json(res,201,e);
@@ -106,6 +129,12 @@ const server=http.createServer(async(req,res)=>{
       if(!/^\d{4}-\d{2}-\d{2}$/.test(m.date)||Number.isNaN(Date.parse(m.date))||new Date(m.date).toISOString().slice(0,10)!==m.date)error(400,'Date must be YYYY-MM-DD');
       const item=enrichMeeting({...m,...await analyze(m,list('entities'))});
       upsert('meetings',item);retriever.clear();return json(res,201,item);
+    }
+    const referenceRoute=p.match(/^\/api\/meetings\/([^/]+)\/references$/);
+    if(referenceRoute&&method==='PUT'){
+      const input=await body(req),m=get('meetings',referenceRoute[1]);if(!m)error(404,'Meeting not found');
+      const updated=updateReferences(m,input);
+      upsert('meetings',updated);retriever.clear();return json(res,200,updated);
     }
     const claimRoute=p.match(/^\/api\/meetings\/([^/]+)\/claims\/(knowledge|decisions|actions)\/([^/]+)$/);
     if(claimRoute&&method==='PUT'){

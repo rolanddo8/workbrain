@@ -107,12 +107,26 @@ The optional `generatedSummary.points` array stores `{text,quote,start,end}` sep
 
 `POST /api/ask` accepts optional `generate` (default true when a local model is configured), returning `generation: {mode,model?,reason?}`. Invalid model JSON/citations, missing evidence, unavailable model, or workspace mutation during generation trigger retrieval fallback. `OLLAMA_STORE_SUMMARY=0` prevents future model summaries and removes existing generated summaries on reprocess. The local database stores summaries, not Ask answers; old backups/exports and external Ollama logs are outside its deletion scope.
 
+## Developer workflow (v0.5)
+
+`developer.mjs` validates bearer credentials, read-only search inputs, and structured reference identifiers. `mcp-protocol.mjs` implements one read-only tool using legacy MCP initialization (2025-06-18, 2025-11-25) and discovery/per-request metadata for 2026-07-28. `mcp.mjs` is the newline-delimited JSON-RPC subprocess, making a bounded HTTP request only to the local WorkBrain server. See the [MCP specification](https://modelcontextprotocol.io/specification/2026-07-28) for protocol details. No model invocation or external fetch happens on the context route.
+
+| Method | Path | Contract |
+|---|---|---|
+| POST | `/api/context/search` | Bearer token required: `{query,verifiedOnly=true,asOf?,limit=6}` (limit 1–8) |
+| GET | `/api/context/audit` | Bearer token required; current 100 metadata events |
+| PUT | `/api/meetings/:id/references` | Local UI: `{revision,references:[{provider,kind,key,label}]}`, optimistic revision, max 20 references |
+
+Context API is disabled unless `WORKBRAIN_CONTEXT_TOKEN` is 32–128 URL-safe characters. `WORKBRAIN_ALLOW_UNREVIEWED=1` allows explicit unreviewed requests; default is denied. Responses include source spans and user-entered references, not complete transcripts. The database audit table contains time, operation, outcome and source count; bounded to 500 rows, excluded from exports, no query or token. It is not tamper-proof. Trusted-device UI routes remain unauthenticated, so the token is capability scoping for integrations and not complete multi-user access control. The MCP host may expose source text to its own model; approval must cover that downstream use.
+
+Reference storage does not call GitHub/Jira, and no external credentials are configured. Manual references are not external verification. Live provider sync requires separate authorized integration and policy review.
+
 ## Future phases
 
 1. **Review and temporal knowledge (implemented in v0.2):** persisted human review, exact evidence spans, version history, effective dates and explicit duplicate/conflict/supersession links. Automatic conflict inference is intentionally not enabled.
 2. **Semantic retrieval (implemented in v0.3):** optional local Ollama embeddings, lexical/alias fusion and strict review filters. Synthetic fixture tests validate integration; real local model evaluation is still required before workplace use.
 3. **Optional local LLM pipeline (implemented in v0.4):** structured schema checks, exact quote validation, data-role isolation, bounded context, fallback, retention control. Tests use a synthetic model adapter; real-model performance and injection resistance require separate evaluation.
-4. **Developer workflow:** read-only knowledge API/MCP, Git and Jira references through authorized connectors, access controls and audits. No automatic code changes from unreviewed knowledge.
+4. **Developer workflow (implemented local scope in v0.5):** read-only token-protected API/MCP, manual safe GitHub/Jira references, bounded metadata audit. Live external synchronization requires separate authorization. No automatic code changes.
 5. **Meeting workflow:** consent-based import or approved transcription, speaker/time provenance, action tracking and notifications.
 
 ## Security and operations

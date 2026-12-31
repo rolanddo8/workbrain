@@ -103,6 +103,40 @@ Select **No AI generation** in Ask to retrieve evidence without invoking the cha
 
 Ollama's own logs, model configuration and retention are outside WorkBrain's control. Disable its cloud features, use a trusted local model, and test with synthetic sources before any authorized workplace use.
 
+## Developer workflow / MCP (v0.5)
+
+WorkBrain can supply context to a local, explicitly approved MCP client such as your editor. It exposes **one read-only tool**, `search_work_context`. It does not change code, update tickets, invoke models, fetch external references or export the database. Verified current claims are the default; raw/unreviewed excerpts require explicit opt-in on both the server and client.
+
+On macOS/Linux, generate a private token and start the HTTP server from the repository:
+
+```sh
+export WORKBRAIN_CONTEXT_TOKEN="$(node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))")"
+npm start
+```
+
+The variable must remain private. For subsequent launches, reuse it through an approved local secret store or generate a replacement and update the client. Do not place secrets in a versioned config. Configure the approved client to launch Node directly (not `npm run`, which may write non-protocol output to stdout):
+
+```json
+{
+  "mcpServers": {
+    "workbrain": {
+      "command": "node",
+      "args": ["/absolute/path/to/workbrain/mcp.mjs"],
+      "env": {
+        "WORKBRAIN_CONTEXT_TOKEN": "<same-private-token>",
+        "WORKBRAIN_CONTEXT_PORT": "8787"
+      }
+    }
+  }
+}
+```
+
+Use the equivalent MCP configuration for your editor if its schema differs. The app supports legacy initialize and modern discovery/stdio requests; the automated tests include a real local subprocess/HTTP round trip, not a live editor connection. A client may send returned text to its own model or provider. **Only connect a client/provider approved by your employer.** The token protects the developer routes, not the trusted-device UI or SQLite file.
+
+The token-required `POST /api/context/search` route provides the same evidence; `GET /api/context/audit` lists up to 100 recent metadata events. The audit retains at most 500 events (time, operation, outcome and count), not queries, source text or tokens. The developer API is disabled if no valid token is configured. Set `WORKBRAIN_ALLOW_UNREVIEWED=1` on both processes only if unreviewed historical retrieval is authorized; the search argument must also set `verifiedOnly:false`.
+
+Open a meeting and select **Add reference** to store a manually confirmed GitHub issue/PR (`owner/repo#123`), commit (`owner/repo@SHA`) or Jira issue (`PROJECT-123`). They are returned with related evidence, and GitHub link destinations are derived from validated identifiers. Reference metadata is user-entered, not verified through GitHub/Jira; live synchronization would require approved credentials and access, and is not enabled.
+
 ## Data safety
 
 Use synthetic or explicitly authorized information. Confirm your employer's rules for recording and storing conversation transcripts, confidential code and internal system information. Do not paste secrets, access tokens, personal customer information or security-sensitive material. A local database is not automatically encrypted or access-controlled; restrict access to the host and storage directory. This single-user MVP is intended for loopback use, not exposure to a shared network or the internet.

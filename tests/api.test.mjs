@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -13,7 +14,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 async function startServer(dataDir, options={}) {
   const child = spawn(process.execPath, [...(options.mockChat?['--import','./tests/fixtures/mock-ollama.mjs']:[]),'server.mjs'], {
     cwd: root,
-    env: { ...process.env, PORT: '0', DATA_DIR: dataDir, OLLAMA_MODEL: '', OLLAMA_EMBED_MODEL: '', OLLAMA_STORE_SUMMARY: '1', ...options.env },
+    env: { ...process.env, PORT: '0', DATA_DIR: dataDir, OLLAMA_MODEL: '', OLLAMA_EMBED_MODEL: '', OLLAMA_STORE_SUMMARY: '1', WORKBRAIN_CONTEXT_TOKEN:'',WORKBRAIN_ALLOW_UNREVIEWED:'', ...options.env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -44,7 +45,7 @@ async function startServer(dataDir, options={}) {
     });
     return { status: result.status, data: await result.json(), headers: result.headers };
   }
-  return { child, request, stop };
+  return { child, request, stop, base };
 }
 
 test('local API imports and persists meetings, updates glossary, answers from evidence, exports and deletes', { timeout: 20000 }, async () => {
@@ -204,4 +205,47 @@ test('local model pipeline stores exact summary evidence, falls back on invalid 
     assert.equal(updated.data.transcript,input.transcript);
     assert.equal(updated.data.summaryGeneration.reason,'disabled');
   }finally{if(server)await server.stop();await rm(dir,{recursive:true,force:true})}
+});
+
+test('developer context API and real MCP stdio subprocess enforce token and review scope, return references, and audit metadata only',{timeout:20000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'workbrain-context-'));
+  const token='synthetic_test_token_1234567890abcdefghijk';
+  const headers={Authorization:'Bearer '+token};
+  let server,client;
+  try{
+    server=await startServer(dir);
+    assert.equal((await server.request('/api/context/search','POST',{query:'demo'},headers)).status,404);
+    await server.stop();
+    server=await startServer(dir,{env:{WORKBRAIN_CONTEXT_TOKEN:token}});
+    assert.equal((await server.request('/api/context/search','POST',{query:'demo'})).status,401);
+    const m=await server.request('/api/meetings','POST',{title:'Synthetic developer demo',date:'2026-01-01',transcript:'Example Service stores demo records.'});
+    const c=m.data.knowledge[0];
+    const reviewed=await server.request('/api/meetings/'+m.data.id+'/claims/knowledge/'+c.id,'PUT',{state:'verified',version:0});
+    const references=await server.request('/api/meetings/'+m.data.id+'/references','PUT',{revision:reviewed.data.revision,references:[{provider:'github',kind:'pull',key:'example/project#123'},{provider:'jira',kind:'issue',key:'DEMO-1'}]});
+    assert.equal(references.status,200);
+    assert.equal((await server.request('/api/meetings/'+m.data.id+'/references','PUT',{revision:reviewed.data.revision,references:[]})).status,409);
+    assert.equal((await server.request('/api/context/search','POST',{query:'demo',verifiedOnly:false},headers)).status,403);
+    const found=await server.request('/api/context/search','POST',{query:'demo'},headers);
+    assert.equal(found.status,200);
+    assert.equal(found.data.sources[0].claimId,c.id);
+    assert.equal(found.data.sources[0].references.length,2);
+    assert.equal(found.data.sources[0].reviewState,'verified');
+    assert.equal((await server.request('/api/context/search','POST',{query:'demo'}, {...headers,Origin:'https://untrusted.example'})).status,403);
+    client=spawn(process.execPath,['mcp.mjs'],{cwd:root,env:{...process.env,WORKBRAIN_CONTEXT_TOKEN:token,WORKBRAIN_CONTEXT_PORT:new URL(server.base).port,WORKBRAIN_ALLOW_UNREVIEWED:''},stdio:['pipe','pipe','pipe']});
+    const lines=createInterface({input:client.stdout})[Symbol.asyncIterator]();
+    async function rpc(method,params,id=1){client.stdin.write(JSON.stringify({jsonrpc:'2.0',method,params,id})+'\n');const line=await lines.next();assert.equal(line.done,false);return JSON.parse(line.value);}
+    assert.equal((await rpc('initialize',{protocolVersion:'2025-11-25'})).result.protocolVersion,'2025-11-25');
+    client.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
+    assert.equal((await rpc('tools/list',{})).result.tools[0].name,'search_work_context');
+    const answer=await rpc('tools/call',{name:'search_work_context',arguments:{query:'demo'}});
+    assert.equal(answer.result.isError,false);
+    assert.equal(answer.result.structuredContent.sources[0].claimId,c.id);
+    const audit=await server.request('/api/context/audit','GET',undefined,headers);
+    assert.equal(audit.status,200);
+    assert.ok(audit.data.entries.some(e=>e.outcome==='denied'));
+    assert.ok(audit.data.entries.some(e=>e.outcome==='rejected'));
+    assert.ok(audit.data.entries.some(e=>e.outcome==='success'&&e.sourceCount===1));
+    assert.ok(!JSON.stringify(audit.data).includes(token));assert.ok(!JSON.stringify(audit.data).includes('demo'));
+    client.stdin.end();await once(client,'exit');client=null;
+  }finally{if(client)client.kill();if(server)await server.stop();await rm(dir,{recursive:true,force:true})}
 });
